@@ -2,7 +2,7 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "autogate",
   "displayName": "AutoGate",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "PreToolUse permission classifier backed by the Gemini Decisions API, with fast local guards and automatic confirmation on explicit risky requests.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [

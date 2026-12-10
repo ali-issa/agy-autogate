@@ -7,6 +7,21 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-10
+
+### Security
+
+- Enforced `https:` or loopback `http:` (`localhost`, `127.0.0.1`, `[::1]`) for the Decisions API
+  endpoint via `validateEndpoint()`, falling back to the default endpoint on remote plaintext HTTP
+  or malformed URLs.
+- Stripped `endpoint` from shared `AUTOGATE_POLICY` files so untrusted policy files cannot redirect
+  API keys or sanitized transcripts to another host.
+
+### Changed
+
+- Excluded the compiled `plugin/scripts/autogate.mjs` bundle from CodeQL scanning via
+  `.github/codeql/codeql-config.yml` so findings are reported once against `src/`.
+
 ## [0.3.1] - 2026-12-10
 
 ### Fixed
