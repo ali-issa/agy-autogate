@@ -70,7 +70,9 @@ weaken your thresholds or guards.
 | --- | --- | --- |
 | Workspace edits, read-only commands, tests, builds, installs, non-destructive git/gh | Auto-approve | Auto-approve |
 | Reading `.env` (including symlinks and case variants) | Deny | Deny |
-| Reading other files | Delegate to `settings.json` | Delegate to `settings.json` |
+| Reading temp files (`$TMPDIR`, `/tmp`, symlink-resolved) | Auto-approve | Auto-approve |
+| Reading workspace files and Antigravity skill/plugin docs | Delegate to `settings.json` | Delegate to `settings.json` |
+| Reading other out-of-workspace or protected files (`.git/config`, `~/.ssh/*`) | Delegate to `settings.json` | Decisions API (`auto_approve` or `deny`) |
 | Deleting cleanly committed, agent-created, or temp files | Allowed | Allowed |
 | Deleting uncommitted user files, untracked files, wildcards, or external paths | Ask | Deny |
 | Protected control paths (`.git`, `.agents`, `.gemini`, `.vscode`, `.mcp.json`, shell rc) | Decisions API | Deny |
@@ -84,9 +86,12 @@ weaken your thresholds or guards.
 
 Before calling the API, AutoGate runs deterministic local checks:
 
-- **Sensitive files**: hard-denies reading or editing `.env` files, normalizing case, symlinks,
-  trailing dots and spaces, and NTFS alternate data streams. Other `read_file` calls are delegated
-  to your `settings.json` rules.
+- **Sensitive files and `read_file`**: hard-denies reading or editing `.env` files, normalizing
+  case, symlinks, trailing dots and spaces, and NTFS alternate data streams. Non-sensitive temp
+  files (`$TMPDIR`, `/tmp`, verified after symlink resolution and excluding AutoGate's own state
+  directory) auto-approve in both modes. Workspace reads and installed Antigravity skill/plugin
+  docs delegate to `settings.json`; other out-of-workspace or protected reads delegate in
+  interactive mode and route through the Decisions API in unattended mode so runs never stall.
 - **Circuit breaker**: checked before any auto-approval path so a tripped session cannot silently
   resume.
 - **Workspace edits**: auto-approves writes inside active workspace roots while excluding protected

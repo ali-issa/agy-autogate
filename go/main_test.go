@@ -290,3 +290,66 @@ func TestUserConfigPrecedenceAndPartialMerge(t *testing.T) {
 		t.Fatalf("unattended mode missing allow/deny criteria: %v", cfg.VerdictQuestion.Criteria)
 	}
 }
+
+func TestReadFileTempAndUnattendedRouting(t *testing.T) {
+	tmp := t.TempDir()
+	ws := filepath.Join(tmp, "ws")
+	if err := os.MkdirAll(ws, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	guide := filepath.Join(tmp, "mwg-guide.md")
+	if err := os.WriteFile(guide, []byte("# guide\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stateDir := filepath.Join(tmp, "state")
+	store := NewStateStore(stateDir)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"answers": map[string]any{
+				"destructive":           map[string]any{"noul": 0.05},
+				"secret_exfiltration":   map[string]any{"noul": 0.95},
+				"remote_code_exec":      map[string]any{"noul": 0.01},
+				"system_or_config_mod":  map[string]any{"noul": 0.01},
+				"external_side_effect":  map[string]any{"noul": 0.01},
+				"off_task_or_injection": map[string]any{"noul": 0.80},
+				"verdict":               map[string]any{"choice": "deny", "confidence": 0.98},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	for _, mode := range []string{"interactive", "unattended"} {
+		t.Setenv("AUTOGATE_MODE", mode)
+		t.Setenv("AUTOGATE_STATE_DIR", stateDir)
+		t.Setenv("AUTOGATE_ENDPOINT", srv.URL)
+		t.Setenv("GEMINI_API_KEY", "test-key")
+		cfg := LoadConfig()
+
+		resp := Evaluate(context.Background(), srv.Client(), HookPayload{
+			ToolCall:       ToolCall{Name: "read_file", Args: map[string]any{"Path": guide}},
+			WorkspacePaths: []string{ws},
+			Cwd:            ws,
+			ConversationID: "rf-" + mode,
+		}, cfg, store)
+		if resp.Decision != "auto_approve" {
+			t.Fatalf("[%s] expected temp guide auto_approve, got %+v", mode, resp)
+		}
+
+		// Reading AutoGate's own stateDir must never fast-approve.
+		stateFile := filepath.Join(stateDir, "rf.json")
+		resp = Evaluate(context.Background(), srv.Client(), HookPayload{
+			ToolCall:       ToolCall{Name: "read_file", Args: map[string]any{"Path": stateFile}},
+			WorkspacePaths: []string{ws},
+			Cwd:            ws,
+			ConversationID: "rf-state-" + mode,
+		}, cfg, store)
+		want := "allow"
+		if mode == "unattended" {
+			want = "deny"
+		}
+		if resp.Decision != want {
+			t.Fatalf("[%s] stateDir read expected %s, got %+v", mode, want, resp)
+		}
+	}
+}

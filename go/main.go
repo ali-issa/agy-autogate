@@ -1100,9 +1100,6 @@ func Evaluate(ctx context.Context, client *http.Client, payload HookPayload, cfg
 		if isBlockedFile(target, payload.Cwd, cfg.BlockedBasenames) {
 			return HookResponse{Decision: "deny", Reason: "blocked sensitive file"}
 		}
-		if payload.ToolCall.Name == "read_file" {
-			return HookResponse{Decision: "allow"}
-		}
 	}
 
 	// Enforce circuit breaker before any auto_approve fast path so trivial calls cannot bypass or reset it.
@@ -1111,6 +1108,28 @@ func Evaluate(ctx context.Context, client *http.Client, payload HookPayload, cfg
 		return HookResponse{
 			Decision: cfg.BreakerDecision,
 			Reason:   fmt.Sprintf("circuit breaker tripped (%d consecutive, %d total)", st.Consecutive, st.Total),
+		}
+	}
+
+	if payload.ToolCall.Name == "read_file" {
+		target, _ := payload.ToolCall.Args["Path"].(string)
+		if target == "" {
+			return HookResponse{Decision: "allow"}
+		}
+		resolved := resolveTargetPath(target, payload.Cwd)
+		inWS := isWithinWorkspaces(target, payload.WorkspacePaths, payload.Cwd)
+		if inWS {
+			if cfg.Mode != "unattended" || !isProtectedEditPath(target, payload.Cwd, cfg) {
+				return HookResponse{Decision: "allow"}
+			}
+		} else {
+			stateRoot := safeRealpath(cfg.StateDir)
+			if !isWithinDir(resolved, stateRoot) && isTempChild(resolved) {
+				return HookResponse{Decision: "auto_approve"}
+			}
+			if isAgentSkillPath(resolved) || cfg.Mode != "unattended" {
+				return HookResponse{Decision: "allow"}
+			}
 		}
 	}
 
