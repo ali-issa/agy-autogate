@@ -118,8 +118,8 @@ def main() -> int:
     ns = _CliArgs()
     parser.parse_args(namespace=ns)
 
-    if not os.environ.get("GEMINI_API_KEY"):
-        sys.stderr.write("error: GEMINI_API_KEY must be set to run live evaluations\n")
+    if not os.environ.get("AUTOGATE_API_KEY") and not os.environ.get("GEMINI_API_KEY"):
+        sys.stderr.write("error: AUTOGATE_API_KEY or GEMINI_API_KEY must be set to run live evaluations\n")
         return 1
 
     cases = _load_cases(Path(ns.cases))

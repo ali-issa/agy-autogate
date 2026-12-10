@@ -13,7 +13,9 @@ tokens.
 
 ## Prerequisites
 
-1. Node.js 18+ and `GEMINI_API_KEY` exported in your shell environment.
+1. Node.js 18+ and a Gemini API key via `AUTOGATE_API_KEY` (dedicated override), `GEMINI_API_KEY`
+   (fallback), or `"api_key"` / `"api_key_env"` in `~/.gemini/config/autogate.json` (useful for
+   Antigravity App / IDE launches where shell exports are not inherited).
 2. Configure `~/.gemini/antigravity-cli/settings.json`:
 
 ```json
@@ -80,9 +82,10 @@ at $0.10 per 1M input tokens (roughly $0.01/day interactive or $0.08 per 500-cal
 
 Google AI Pro ($10/month) and AI Ultra ($40 to $100/month) subscribers can claim recurring Google
 Developer Program credits directly inside [Google AI Studio](https://aistudio.google.com/) via
-**Claim monthly credits** in the left menu, link a Cloud Prepay billing project, and export a key
-from that project as `GEMINI_API_KEY`. That covers paid-tier usage (roughly 66,000 classified calls
-per month on AI Pro) with paid-tier privacy.
+**Claim monthly credits** in the left menu, link a Cloud Prepay billing project, and configure a
+key from that project via `AUTOGATE_API_KEY`, `GEMINI_API_KEY`, or `~/.gemini/config/autogate.json`.
+That covers paid-tier usage (roughly 66,000 classified calls per month on AI Pro) with paid-tier
+privacy.
 
 Google AI Studio also offers a free tier (around 200 RPM and 10,000 RPD) for testing. Because
 Google may use free-tier inputs to improve its products, use a paid or credit-linked API key for

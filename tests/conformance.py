@@ -28,6 +28,7 @@ class MockDecisionsState:
     def __init__(self) -> None:
         self.mode: str = "allow"
         self.last_request: dict[str, object] = {}
+        self.last_api_key: str = ""
         self.request_count: int = 0
 
 
@@ -43,6 +44,7 @@ def start_mock_server() -> tuple[HTTPServer, MockDecisionsState]:
             raw_body: object = json.loads(self.rfile.read(length).decode("utf-8"))
             body = _as_str_dict(raw_body)
             state.last_request = body
+            state.last_api_key = str(self.headers.get("x-goog-api-key", ""))
             state.request_count += 1
 
             if state.mode == "http_500":
@@ -139,6 +141,9 @@ def run_suite(name: str, cmd: list[str], endpoint: str, mock: MockDecisionsState
 
         base_env = {
             **os.environ,
+            "AUTOGATE_API_KEY": "",
+            "AUTOGATE_MODE": "",
+            "AUTOGATE_USER_CONFIG": str(tmp / "unused-user-config.json"),
             "GEMINI_API_KEY": "test-key",
             "AUTOGATE_ENDPOINT": endpoint,
             "AUTOGATE_STATE_DIR": str(tmp / "state"),
@@ -816,6 +821,134 @@ def run_suite(name: str, cmd: list[str], endpoint: str, mock: MockDecisionsState
         proc = run_cli(["--set-mode", "interactive"])
         assert proc.returncode == 1, f"[{name}] expected exit 1 on malformed user config: rc={proc.returncode}"
         assert user_cfg.read_text(encoding="utf-8") == "{broken json", f"[{name}] clobbered malformed config"
+
+        # --- API key precedence & hard-blocking agent access to user config ---
+        mock.mode = "allow"
+        user_cfg.write_text(
+            json.dumps({"mode": "interactive", "api_key": "file-secret-key"}),
+            encoding="utf-8",
+        )
+        key_payload = json.dumps(
+            {
+                "toolCall": {"name": "run_command", "args": {"CommandLine": "npm test"}},
+                "workspacePaths": [str(repo)],
+                "cwd": str(repo),
+                "conversationId": "c-key-test",
+            }
+        )
+
+        # 1. AUTOGATE_API_KEY beats custom_env, user_config, and GEMINI_API_KEY
+        res = invoke(
+            cmd,
+            key_payload,
+            {**cli_env, "AUTOGATE_API_KEY": "dedicated-key", "GEMINI_API_KEY": "fallback-key"},
+        )
+        assert res["decision"] == "auto_approve" and mock.last_api_key == "dedicated-key", (
+            f"[{name}] expected AUTOGATE_API_KEY header, got {mock.last_api_key!r}: {res}"
+        )
+        proc = run_cli(["--status"], extra_env={"AUTOGATE_API_KEY": "dedicated-key"})
+        status = _as_str_dict(json.loads(proc.stdout))
+        assert status["api_key_source"] == "autogate_env", f"[{name}] expected autogate_env: {status}"
+        assert "dedicated-key" not in proc.stdout, f"[{name}] --status leaked AUTOGATE_API_KEY"
+
+        # 2. api_key_env in user_config beats api_key and GEMINI_API_KEY
+        user_cfg.write_text(
+            json.dumps(
+                {
+                    "mode": "interactive",
+                    "api_key_env": "CUSTOM_AUTOGATE_TEST_KEY",
+                    "api_key": "file-secret-key",
+                }
+            ),
+            encoding="utf-8",
+        )
+        res = invoke(
+            cmd,
+            key_payload,
+            {
+                **cli_env,
+                "AUTOGATE_API_KEY": "",
+                "CUSTOM_AUTOGATE_TEST_KEY": "custom-env-key",
+                "GEMINI_API_KEY": "fallback-key",
+            },
+        )
+        assert res["decision"] == "auto_approve" and mock.last_api_key == "custom-env-key", (
+            f"[{name}] expected api_key_env header, got {mock.last_api_key!r}: {res}"
+        )
+        proc = run_cli(
+            ["--status"],
+            extra_env={"AUTOGATE_API_KEY": "", "CUSTOM_AUTOGATE_TEST_KEY": "custom-env-key"},
+        )
+        status = _as_str_dict(json.loads(proc.stdout))
+        assert status["api_key_source"] == "custom_env", f"[{name}] expected custom_env: {status}"
+        assert "custom-env-key" not in proc.stdout, f"[{name}] --status leaked custom_env key"
+
+        # 3. api_key in user_config works when AUTOGATE_API_KEY and custom_env are unset
+        res = invoke(
+            cmd,
+            key_payload,
+            {**cli_env, "AUTOGATE_API_KEY": "", "GEMINI_API_KEY": ""},
+        )
+        assert res["decision"] == "auto_approve" and mock.last_api_key == "file-secret-key", (
+            f"[{name}] expected user_config api_key header, got {mock.last_api_key!r}: {res}"
+        )
+        proc = run_cli(["--status"], extra_env={"AUTOGATE_API_KEY": "", "GEMINI_API_KEY": ""})
+        status = _as_str_dict(json.loads(proc.stdout))
+        assert status["api_key_source"] == "user_config", f"[{name}] expected user_config: {status}"
+        assert "file-secret-key" not in proc.stdout, f"[{name}] --status leaked user_config api_key"
+
+        # 4. GEMINI_API_KEY fallback works when user_config has no key
+        user_cfg.write_text(json.dumps({"mode": "interactive"}), encoding="utf-8")
+        res = invoke(
+            cmd,
+            key_payload,
+            {**cli_env, "AUTOGATE_API_KEY": "", "GEMINI_API_KEY": "gemini-fallback"},
+        )
+        assert res["decision"] == "auto_approve" and mock.last_api_key == "gemini-fallback", (
+            f"[{name}] expected GEMINI_API_KEY fallback, got {mock.last_api_key!r}: {res}"
+        )
+        proc = run_cli(["--status"], extra_env={"AUTOGATE_API_KEY": "", "GEMINI_API_KEY": "gemini-fallback"})
+        status = _as_str_dict(json.loads(proc.stdout))
+        assert status["api_key_source"] == "gemini_env", f"[{name}] expected gemini_env: {status}"
+
+        # 5. api_key embedded in AUTOGATE_POLICY must be ignored
+        leaked_policy = tmp / "policy-with-key.json"
+        leaked_policy.write_text(
+            json.dumps({"mode": "interactive", "api_key": "policy-should-be-ignored"}),
+            encoding="utf-8",
+        )
+        proc = run_cli(
+            ["--status"],
+            extra_env={
+                "AUTOGATE_POLICY": str(leaked_policy),
+                "AUTOGATE_API_KEY": "",
+                "GEMINI_API_KEY": "",
+            },
+        )
+        status = _as_str_dict(json.loads(proc.stdout))
+        assert status["api_key_source"] == "missing", f"[{name}] policy api_key must be ignored: {status}"
+
+        # 6. Agent read_file/write_file/edit_file targeting user_cfg or symlink to it -> hard deny
+        cfg_symlink = ws / "cfg-link.json"
+        cfg_symlink.symlink_to(user_cfg)
+        for tool_name in ("read_file", "write_file", "edit_file"):
+            for target_path in (str(user_cfg), str(cfg_symlink)):
+                for mode_val in ("interactive", "unattended"):
+                    res = invoke(
+                        cmd,
+                        json.dumps(
+                            {
+                                "toolCall": {"name": tool_name, "args": {"Path": target_path}},
+                                "workspacePaths": [str(ws)],
+                                "cwd": str(ws),
+                                "conversationId": "c-cfg-protect",
+                            }
+                        ),
+                        {**cli_env, "AUTOGATE_MODE": mode_val},
+                    )
+                    assert res["decision"] == "deny", (
+                        f"[{name}] {tool_name} on {target_path} ({mode_val}) expected deny: {res}"
+                    )
 
     print(f"PASS  {name} (all conformance checks)")
 

@@ -34,7 +34,16 @@ To claim your credits and create a key:
    such as $5; monthly credits are drawn down first before touching paid funds, and the generic
    $300 GCP free-trial credit does not apply to Gemini API usage).
 3. Open **API keys**, create or select a key attached to that billing-linked project, and export it
-   in your shell (`export GEMINI_API_KEY="..."`).
+   in your shell (`export GEMINI_API_KEY="..."`, or `export AUTOGATE_API_KEY="..."` if you already
+   use `GEMINI_API_KEY` for another project).
+
+If you launch Antigravity from a desktop app or IDE where shell exports are not inherited, you can
+also set `"api_key"` or `"api_key_env"` inside `~/.gemini/config/autogate.json` (stored `0600` and
+hard-blocked from agent reads and writes).
+
+API key precedence: `AUTOGATE_API_KEY` > `api_key_env` in `~/.gemini/config/autogate.json` >
+`api_key` in `~/.gemini/config/autogate.json` > `GEMINI_API_KEY`. Run `--status` to verify
+`api_key_source` without printing the key.
 
 See Google's announcement for details:
 [Google Cloud credits in AI Studio](https://blog.google/innovation-and-ai/technology/developers-tools/google-cloud-credits-gdp-ai-studio/).
@@ -431,7 +440,8 @@ Override individual settings per session with environment variables:
 
 | Variable | Default (`interactive` / `unattended`) |
 | --- | --- |
-| `GEMINI_API_KEY` | Required |
+| `AUTOGATE_API_KEY` | Dedicated API key override (checked before `GEMINI_API_KEY`) |
+| `GEMINI_API_KEY` | Fallback API key (required unless `AUTOGATE_API_KEY` or user config key is set) |
 | `AUTOGATE_MODE` | `interactive` (`interactive` or `unattended`) |
 | `AUTOGATE_USER_CONFIG` | `~/.gemini/config/autogate.json` |
 | `AUTOGATE_POLICY` | Embedded or sibling config |

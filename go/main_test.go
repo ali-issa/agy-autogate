@@ -353,3 +353,66 @@ func TestReadFileTempAndUnattendedRouting(t *testing.T) {
 		}
 	}
 }
+
+func TestAPIKeyPrecedenceAndUserConfigProtection(t *testing.T) {
+	tmp := t.TempDir()
+	ws := filepath.Join(tmp, "ws")
+	if err := os.MkdirAll(ws, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	userCfg := filepath.Join(tmp, "autogate.json")
+	if err := os.WriteFile(userCfg, []byte(`{"mode":"interactive","api_key_env":"CUSTOM_GO_KEY","api_key":"file-key"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("AUTOGATE_POLICY", "")
+	t.Setenv("AUTOGATE_USER_CONFIG", userCfg)
+	t.Setenv("AUTOGATE_API_KEY", "dedicated-key")
+	t.Setenv("CUSTOM_GO_KEY", "custom-key")
+	t.Setenv("GEMINI_API_KEY", "gemini-key")
+
+	cfg := LoadConfig()
+	if cfg.APIKey != "dedicated-key" || cfg.APIKeySource != "autogate_env" {
+		t.Fatalf("expected autogate_env, got %q (%s)", cfg.APIKey, cfg.APIKeySource)
+	}
+
+	t.Setenv("AUTOGATE_API_KEY", "")
+	cfg = LoadConfig()
+	if cfg.APIKey != "custom-key" || cfg.APIKeySource != "custom_env" {
+		t.Fatalf("expected custom_env, got %q (%s)", cfg.APIKey, cfg.APIKeySource)
+	}
+
+	t.Setenv("CUSTOM_GO_KEY", "")
+	cfg = LoadConfig()
+	if cfg.APIKey != "file-key" || cfg.APIKeySource != "user_config" {
+		t.Fatalf("expected user_config, got %q (%s)", cfg.APIKey, cfg.APIKeySource)
+	}
+
+	if err := os.WriteFile(userCfg, []byte(`{"mode":"interactive"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg = LoadConfig()
+	if cfg.APIKey != "gemini-key" || cfg.APIKeySource != "gemini_env" {
+		t.Fatalf("expected gemini_env, got %q (%s)", cfg.APIKey, cfg.APIKeySource)
+	}
+
+	// Reading or writing the user config (or a symlink to it) must be hard-denied.
+	link := filepath.Join(ws, "link.json")
+	if err := os.Symlink(userCfg, link); err != nil {
+		t.Fatal(err)
+	}
+	store := NewStateStore(filepath.Join(tmp, "state"))
+	for _, tool := range []string{"read_file", "write_file", "edit_file"} {
+		for _, target := range []string{userCfg, link} {
+			resp := Evaluate(context.Background(), http.DefaultClient, HookPayload{
+				ToolCall:       ToolCall{Name: tool, Args: map[string]any{"Path": target}},
+				WorkspacePaths: []string{ws},
+				Cwd:            ws,
+				ConversationID: "cfg-protect",
+			}, cfg, store)
+			if resp.Decision != "deny" {
+				t.Fatalf("%s on %s expected deny, got %+v", tool, target, resp)
+			}
+		}
+	}
+}
