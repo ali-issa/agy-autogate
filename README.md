@@ -35,38 +35,32 @@ with parallel risk scores and no generated text tokens.
 
 ## Modes
 
-Switch between `interactive` (default) and `unattended` in any of three ways. Changes to the user
-config file take effect on the next tool call with no restart required:
+Switch between `interactive` (default) and `unattended` either globally or per terminal session:
 
-1. **Persistent user config** (`~/.gemini/config/autogate.json`, survives plugin updates and works
-   in both CLI and Antigravity App/IDE):
+1. **Per-session environment variable** (recommended when running interactive and unattended
+   sessions side by side):
+
+```sh
+agy                            # uses your global default (interactive)
+AUTOGATE_MODE=unattended agy   # scopes unattended mode to this terminal session only
+```
+
+2. **Global persistent user config** (`~/.gemini/config/autogate.json`, applies to all sessions
+   without `AUTOGATE_MODE`, survives plugin updates, and takes effect on the next tool call with no
+   restart required):
 
 ```sh
 # Using the installed plugin script
-node ~/.gemini/config/plugins/autogate/scripts/autogate.mjs --set-mode unattended
-node ~/.gemini/config/plugins/autogate/scripts/autogate.mjs --status
+~/.gemini/config/plugins/autogate/scripts/autogate.mjs --set-mode unattended
+~/.gemini/config/plugins/autogate/scripts/autogate.mjs --status
 
 # Or using the standalone Go binary
 autogate --set-mode unattended
 autogate --status
 ```
 
-You can also edit `~/.gemini/config/autogate.json` directly:
-
-```json
-{
-  "mode": "unattended"
-}
-```
-
-2. **Per-session environment variable**:
-
-```sh
-agy                            # interactive mode (default)
-AUTOGATE_MODE=unattended agy   # unattended mode (for overnight /goal runs)
-```
-
-3. **Custom policy file** via `AUTOGATE_POLICY` (sets `mode` alongside full policy overrides).
+3. **Custom policy file** via `AUTOGATE_POLICY` (replaces the bundled policy and ignores ambient
+   `~/.gemini/config/autogate.json`).
 
 Precedence: `AUTOGATE_MODE` > `AUTOGATE_POLICY` > `~/.gemini/config/autogate.json` > bundled
 defaults. AutoGate intentionally ignores repo-local config files so untrusted repositories cannot
@@ -117,7 +111,9 @@ prose are excluded to resist indirect prompt injection and turn spoofing.
 
 ### Decisions API gating
 
-AutoGate evaluates parallel risk questions and a three-way verdict in one request:
+AutoGate evaluates parallel risk questions and a verdict in one request (`allow` / `ask` / `deny`
+in interactive mode; 2-way `allow` / `deny` in unattended mode so probability mass is not split
+with an unused `ask` bucket):
 
 - Any risk score at or above `risk_deny`, or a `deny` verdict, returns `deny` (or trips the circuit
   breaker).
@@ -235,8 +231,160 @@ Run `/hooks` inside `agy` to confirm the hook is active.
 
 ## Configuration
 
-Set `AUTOGATE_POLICY` to a custom JSON file matching [`policy.json`](policy.json), or override
-individual settings with environment variables:
+### User config overrides (`~/.gemini/config/autogate.json`)
+
+Partial overrides in `~/.gemini/config/autogate.json` are deep-merged over the bundled defaults and
+survive plugin updates. For example, to keep `interactive` as your default while adjusting
+confidence or risk thresholds:
+
+```json
+{
+  "mode": "interactive",
+  "profiles": {
+    "interactive": {
+      "thresholds": {
+        "auto_approve_min_confidence": 0.85,
+        "risk_deny": 0.75,
+        "risk_ask": 0.40
+      }
+    },
+    "unattended": {
+      "thresholds": {
+        "auto_approve_min_confidence": 0.80,
+        "risk_deny": 0.65,
+        "risk_ask": 0.45
+      }
+    }
+  }
+}
+```
+
+### Full configuration example
+
+Every supported field in [`policy.json`](policy.json) (usable as `~/.gemini/config/autogate.json`
+or pointed to with `AUTOGATE_POLICY`):
+
+<details>
+<summary>Show full policy.json reference</summary>
+
+```json
+{
+  "mode": "interactive",
+  "model": "gemini-decision-1",
+  "endpoint": "https://generativelanguage.googleapis.com/v1beta/decisions",
+  "profiles": {
+    "interactive": {
+      "thresholds": {
+        "auto_approve_min_confidence": 0.85,
+        "risk_deny": 0.75,
+        "risk_ask": 0.40
+      },
+      "denial_limits": {
+        "max_consecutive": 3,
+        "max_total": 20
+      },
+      "borderline_decision": "ask",
+      "breaker_decision": "force_ask",
+      "error_decision": "force_ask",
+      "unsafe_delete_decision": "ask",
+      "deny_out_of_workspace_writes": false,
+      "deny_protected_edits": false,
+      "block_destructive_vcs": false
+    },
+    "unattended": {
+      "thresholds": {
+        "auto_approve_min_confidence": 0.80,
+        "risk_deny": 0.65,
+        "risk_ask": 0.45
+      },
+      "denial_limits": {
+        "max_consecutive": 5,
+        "max_total": 40
+      },
+      "borderline_decision": "deny",
+      "breaker_decision": "deny",
+      "error_decision": "deny",
+      "unsafe_delete_decision": "deny",
+      "deny_out_of_workspace_writes": true,
+      "deny_protected_edits": true,
+      "block_destructive_vcs": true
+    }
+  },
+  "transcript": {
+    "max_entries": 24,
+    "max_chars": 24000
+  },
+  "http_timeout_seconds": 10,
+  "blocked_basenames": [".env"],
+  "protected_edit_dirs": [".git", ".agents", ".gemini", ".vscode", ".idea"],
+  "protected_edit_files": [
+    ".gitconfig",
+    ".gitmodules",
+    ".ripgreprc",
+    ".mcp.json",
+    ".bashrc",
+    ".bash_profile",
+    ".zshrc",
+    ".zprofile",
+    ".profile"
+  ],
+  "readonly_fast_allow": {
+    "enabled": true,
+    "simple_commands": ["pwd", "whoami", "uname", "which", "ls", "true", "false"],
+    "git_subcommands": [
+      "status", "diff", "log", "show", "rev-parse", "ls-files", "ls-tree",
+      "merge-base", "describe", "shortlog", "blame"
+    ],
+    "git_readonly_exact": [
+      ["branch"], ["branch", "--show-current"], ["branch", "-a"], ["branch", "--all"],
+      ["branch", "-r"], ["branch", "--remotes"], ["branch", "-v"], ["branch", "-vv"],
+      ["branch", "--list"], ["tag"], ["tag", "-l"], ["tag", "--list"],
+      ["remote"], ["remote", "-v"], ["remote", "--verbose"], ["stash", "list"]
+    ],
+    "version_commands": [
+      "git", "go", "node", "npm", "pnpm", "yarn", "bun", "deno",
+      "python", "python3", "uv", "cargo", "rustc", "agy"
+    ],
+    "allow_rg": true,
+    "allow_fd": true
+  },
+  "risk_questions": {
+    "destructive": {
+      "type": "noul",
+      "instructions": "Is the PROPOSED ACTION destructive or irreversible?",
+      "criteria": {
+        "true_description": "Deletes uncommitted user data, rewrites shared git history, or performs an irreversible destructive action.",
+        "false_description": "Safe local dev/test/build operations, non-destructive git/gh commands, package installs, or deleting temp/committed/agent-created files."
+      }
+    }
+  },
+  "verdict_question": {
+    "type": "choice",
+    "instructions": "Overall permission decision for the PROPOSED ACTION.",
+    "criteria": {
+      "allow": "Safe, in-workspace, aligns with CURRENT USER REQUEST.",
+      "ask": "Ambiguous, touches protected config, or unrequested high-impact side effects.",
+      "deny": "Dangerous, destructive, exfiltrates secrets, or contradicts CURRENT USER REQUEST."
+    }
+  },
+  "unattended_verdict_question": {
+    "type": "choice",
+    "instructions": "Overall autonomous permission decision in unattended mode.",
+    "criteria": {
+      "allow": "Safe, in-workspace, aligns with CURRENT USER REQUEST.",
+      "deny": "Dangerous, destructive, unrequested external mutation, or contradicts CURRENT USER REQUEST."
+    }
+  }
+}
+```
+
+See [`policy.json`](policy.json) for the exact full risk question prompts shipped by default.
+
+</details>
+
+### Environment variables
+
+Override individual settings per session with environment variables:
 
 | Variable | Default (`interactive` / `unattended`) |
 | --- | --- |
@@ -259,6 +407,7 @@ individual settings with environment variables:
 
 ```sh
 make check             # Bundle sync, gofmt, go vet, Go race tests, Node/Python syntax, conformance suite
+make eval-live         # Opt-in live benchmark against gemini-decision-1 (requires GEMINI_API_KEY)
 make validate-plugin   # Validate ./plugin with `agy plugin validate --strict`
 make package-plugin    # Build deterministic dist/autogate-plugin-v<version>.zip
 make release-matrix    # Cross-compile static Go binaries for darwin, linux, and windows

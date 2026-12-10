@@ -37,19 +37,37 @@ tokens.
   commands, and unrecoverable deletions while allowing installs and non-destructive git/gh
   workflows.
 
-Switch modes permanently in `~/.gemini/config/autogate.json` (takes effect on the next tool call
-and survives plugin updates), or per session with `AUTOGATE_MODE=unattended`:
+Use `AUTOGATE_MODE=unattended agy` to run a single unattended session alongside interactive ones,
+or set your global default in `~/.gemini/config/autogate.json` (survives plugin updates and takes
+effect on the next tool call):
 
 ```sh
-node ~/.gemini/config/plugins/autogate/scripts/autogate.mjs --set-mode unattended
-node ~/.gemini/config/plugins/autogate/scripts/autogate.mjs --status
+~/.gemini/config/plugins/autogate/scripts/autogate.mjs --set-mode unattended
+~/.gemini/config/plugins/autogate/scripts/autogate.mjs --status
 ```
 
 ## Configuration
 
-Put partial overrides (such as `{"mode": "unattended"}`) in `~/.gemini/config/autogate.json`, set
-`AUTOGATE_POLICY` to replace the bundled policy file, or tune thresholds with
-`AUTOGATE_MIN_CONFIDENCE`, `AUTOGATE_DENY_THRESHOLD`, and `AUTOGATE_ASK_THRESHOLD`.
+Put partial overrides in `~/.gemini/config/autogate.json` to persist mode or threshold tuning:
+
+```json
+{
+  "mode": "interactive",
+  "profiles": {
+    "unattended": {
+      "thresholds": {
+        "auto_approve_min_confidence": 0.80,
+        "risk_deny": 0.65,
+        "risk_ask": 0.45
+      }
+    }
+  }
+}
+```
+
+You can also set `AUTOGATE_POLICY` to replace the bundled policy file, or tune thresholds per
+session with `AUTOGATE_MIN_CONFIDENCE`, `AUTOGATE_DENY_THRESHOLD`, and `AUTOGATE_ASK_THRESHOLD`.
+See the repository README for the full configuration schema.
 
 Precedence: `AUTOGATE_MODE` > `AUTOGATE_POLICY` > `~/.gemini/config/autogate.json` > bundled
 defaults.

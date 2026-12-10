@@ -1,4 +1,4 @@
-.PHONY: all build-go sync-policy check check-sync check-format check-go check-node check-python test test-go test-conformance validate-plugin package-plugin release-matrix clean
+.PHONY: all build-go sync-policy check check-sync check-format check-go check-node check-python test test-go test-conformance eval-live validate-plugin package-plugin release-matrix clean
 
 BINARY := bin/autogate
 
@@ -33,13 +33,16 @@ check-node:
 	node --check plugin/scripts/autogate.mjs
 
 check-python:
-	python3 -m py_compile python/autogate.py tests/conformance.py scripts/package_plugin.py
+	python3 -m py_compile python/autogate.py tests/conformance.py scripts/package_plugin.py scripts/eval_live.py
 
 test-go: sync-policy
 	cd go && go test -v -race ./...
 
 test-conformance: build-go
 	python3 tests/conformance.py
+
+eval-live:
+	python3 scripts/eval_live.py
 
 validate-plugin: sync-policy
 	agy plugin validate --strict ./plugin

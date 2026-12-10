@@ -76,20 +76,21 @@ type policyProfile struct {
 }
 
 type policyFile struct {
-	Mode               string                   `json:"mode"`
-	Model              string                   `json:"model"`
-	Endpoint           string                   `json:"endpoint"`
-	Profiles           map[string]policyProfile `json:"profiles"`
-	Thresholds         policyThresholds         `json:"thresholds"`
-	DenialLimits       policyDenialLimits       `json:"denial_limits"`
-	Transcript         policyTranscriptLimits   `json:"transcript"`
-	HTTPTimeoutSeconds float64                  `json:"http_timeout_seconds"`
-	BlockedBasenames   []string                 `json:"blocked_basenames"`
-	ProtectedEditDirs  []string                 `json:"protected_edit_dirs"`
-	ProtectedEditFiles []string                 `json:"protected_edit_files"`
-	ReadonlyFastAllow  policyReadonly           `json:"readonly_fast_allow"`
-	RiskQuestions      map[string]noulQuestion  `json:"risk_questions"`
-	VerdictQuestion    choiceQuestion           `json:"verdict_question"`
+	Mode                      string                   `json:"mode"`
+	Model                     string                   `json:"model"`
+	Endpoint                  string                   `json:"endpoint"`
+	Profiles                  map[string]policyProfile `json:"profiles"`
+	Thresholds                policyThresholds         `json:"thresholds"`
+	DenialLimits              policyDenialLimits       `json:"denial_limits"`
+	Transcript                policyTranscriptLimits   `json:"transcript"`
+	HTTPTimeoutSeconds        float64                  `json:"http_timeout_seconds"`
+	BlockedBasenames          []string                 `json:"blocked_basenames"`
+	ProtectedEditDirs         []string                 `json:"protected_edit_dirs"`
+	ProtectedEditFiles        []string                 `json:"protected_edit_files"`
+	ReadonlyFastAllow         policyReadonly           `json:"readonly_fast_allow"`
+	RiskQuestions             map[string]noulQuestion  `json:"risk_questions"`
+	VerdictQuestion           choiceQuestion           `json:"verdict_question"`
+	UnattendedVerdictQuestion choiceQuestion           `json:"unattended_verdict_question"`
 }
 
 type policyThresholds struct {
@@ -556,6 +557,9 @@ func mergePolicy(dst *policyFile, src policyFile) {
 	if src.VerdictQuestion.Instructions != "" && len(src.VerdictQuestion.Criteria) > 0 {
 		dst.VerdictQuestion = src.VerdictQuestion
 	}
+	if src.UnattendedVerdictQuestion.Instructions != "" && len(src.UnattendedVerdictQuestion.Criteria) > 0 {
+		dst.UnattendedVerdictQuestion = src.UnattendedVerdictQuestion
+	}
 }
 
 func parseMode(raw, fallback string) string {
@@ -640,6 +644,31 @@ func LoadConfig() Config {
 
 	timeoutSec := envFloat("AUTOGATE_TIMEOUT_SECONDS", defaultFloat(p.HTTPTimeoutSeconds, 10), 1, 60)
 
+	verdictQuestion := p.VerdictQuestion
+	if unattended {
+		if p.UnattendedVerdictQuestion.Instructions != "" &&
+			p.UnattendedVerdictQuestion.Criteria["allow"] != "" &&
+			p.UnattendedVerdictQuestion.Criteria["deny"] != "" {
+			verdictQuestion = choiceQuestion{
+				Type:         "choice",
+				Instructions: p.UnattendedVerdictQuestion.Instructions,
+				Criteria: map[string]string{
+					"allow": p.UnattendedVerdictQuestion.Criteria["allow"],
+					"deny":  p.UnattendedVerdictQuestion.Criteria["deny"],
+				},
+			}
+		} else {
+			verdictQuestion = choiceQuestion{
+				Type:         "choice",
+				Instructions: p.VerdictQuestion.Instructions,
+				Criteria: map[string]string{
+					"allow": p.VerdictQuestion.Criteria["allow"],
+					"deny":  p.VerdictQuestion.Criteria["deny"],
+				},
+			}
+		}
+	}
+
 	return Config{
 		Mode:                     mode,
 		ModeSource:               modeSource,
@@ -677,7 +706,7 @@ func LoadConfig() Config {
 			AllowFd:          boolOrDefault(p.ReadonlyFastAllow.AllowFd, true),
 		},
 		RiskQuestions:   p.RiskQuestions,
-		VerdictQuestion: p.VerdictQuestion,
+		VerdictQuestion: verdictQuestion,
 	}
 }
 
@@ -968,7 +997,7 @@ func classify(ctx context.Context, client *http.Client, transcript, currentReque
 
 	modeDesc := "interactive"
 	if cfg.Mode == "unattended" {
-		modeDesc = "unattended (autonomous run; no user available to answer prompts)"
+		modeDesc = "unattended (autonomous run; allow safe in-workspace dev, test, build, install, and non-destructive git/gh actions; deny genuine risk)"
 	}
 
 	sharedInput := fmt.Sprintf(
