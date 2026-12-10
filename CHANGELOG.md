@@ -7,6 +7,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-10
+
+### Fixed
+
+- Fixed release changelog extraction in `.github/workflows/release.yml` by moving section parsing
+  into tested `scripts/package-plugin.ts --extract-changelog`, replacing a multiline `$` regex bug.
+
 ## [0.3.0] - 2026-12-10
 
 ### Changed

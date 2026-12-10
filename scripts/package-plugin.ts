@@ -155,12 +155,45 @@ function checkBundleFreshness(): void {
   }
 }
 
+function extractChangelogSection(version: string): string {
+  const normalized = version.replace(/^v/u, '');
+  const headerPrefix = `## [${normalized}]`;
+  const lines = fs
+    .readFileSync(path.join(REPO_ROOT, 'CHANGELOG.md'), 'utf8')
+    .split(/\r?\n/u);
+  const section: string[] = [];
+  let inSection = false;
+
+  for (const line of lines) {
+    if (line.startsWith('## [')) {
+      if (inSection) {
+        break;
+      }
+      if (line.startsWith(headerPrefix)) {
+        inSection = true;
+      }
+      continue;
+    }
+    if (inSection) {
+      section.push(line);
+    }
+  }
+
+  const text = section.join('\n').trim();
+  if (text.length === 0) {
+    throw new Error(`CHANGELOG.md missing section for version ${normalized}`);
+  }
+  return `${text}\n`;
+}
+
 function parseArgs(argv: readonly string[]): {
   readonly check: boolean;
+  readonly extractChangelog: string | null;
   readonly output: string | null;
   readonly version: string | null;
 } {
   let check = false;
+  let extractChangelog: string | null = null;
   let output: string | null = null;
   let version: string | null = null;
 
@@ -168,6 +201,13 @@ function parseArgs(argv: readonly string[]): {
     const arg = argv[i];
     if (arg === '--check') {
       check = true;
+    } else if (arg === '--extract-changelog') {
+      const next = argv[i + 1];
+      if (next === undefined) {
+        throw new Error('--extract-changelog requires a version string');
+      }
+      extractChangelog = next;
+      i += 1;
     } else if (arg === '--output') {
       const next = argv[i + 1];
       if (next === undefined) {
@@ -186,11 +226,15 @@ function parseArgs(argv: readonly string[]): {
       throw new Error(`unknown argument: ${arg ?? ''}`);
     }
   }
-  return { check, output, version };
+  return { check, extractChangelog, output, version };
 }
 
 function main(): number {
   const args = parseArgs(process.argv.slice(2));
+  if (args.extractChangelog !== null) {
+    process.stdout.write(extractChangelogSection(args.extractChangelog));
+    return 0;
+  }
   const manifestVersion = readManifestVersion();
 
   if (args.version !== null) {

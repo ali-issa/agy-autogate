@@ -262,6 +262,17 @@ describe('built plugin bundle e2e', () => {
       const b2 = fs.readFileSync(zip2);
       expect(b1.length).toBeGreaterThan(1000);
       expect(b1.equals(b2)).toBe(true);
+
+      const notes = execFileSync(
+        process.execPath,
+        [
+          path.join(REPO_ROOT, 'scripts', 'package-plugin.ts'),
+          '--extract-changelog',
+          '0.3.0',
+        ],
+        { cwd: REPO_ROOT, encoding: 'utf8' },
+      );
+      expect(notes).toContain('Mode-free smart autonomous policy');
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
