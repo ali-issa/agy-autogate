@@ -316,6 +316,21 @@ function asBool(val, fallback) {
 	return typeof val === "boolean" ? val : fallback;
 }
 // src/policy-parse.ts
+const LOOPBACK_HOSTS = /* @__PURE__ */ new Set([
+	"localhost",
+	"127.0.0.1",
+	"[::1]"
+]);
+function validateEndpoint(raw) {
+	const trimmed = raw.trim();
+	if (trimmed.length === 0) return DEFAULT_ENDPOINT;
+	try {
+		const parsed = new URL(trimmed);
+		if (parsed.protocol === "https:") return parsed.href;
+		if (parsed.protocol === "http:" && LOOPBACK_HOSTS.has(parsed.hostname)) return parsed.href;
+	} catch {}
+	return DEFAULT_ENDPOINT;
+}
 function envFloat(name, fallback, low, high) {
 	const raw = process.env[name];
 	if (raw === void 0 || raw.trim().length === 0) return fallback;
@@ -508,7 +523,7 @@ function loadPolicyLayers() {
 	const userPath = userConfigPath();
 	const policyOverride = process.env["AUTOGATE_POLICY"];
 	if (policyOverride !== void 0 && policyOverride.length > 0) {
-		const loaded = readJsonObject(expandHome(policyOverride)) ?? {};
+		const { endpoint: _ignoredEndpoint, ...safePolicy } = readJsonObject(expandHome(policyOverride)) ?? {};
 		let userExists = false;
 		try {
 			userExists = fs.statSync(userPath).isFile();
@@ -516,7 +531,7 @@ function loadPolicyLayers() {
 			userExists = false;
 		}
 		return {
-			policy: deepMergeObjects(DEFAULT_POLICY_RAW, loaded),
+			policy: deepMergeObjects(DEFAULT_POLICY_RAW, safePolicy),
 			userDict: {},
 			userPath,
 			userExists
@@ -572,7 +587,7 @@ function loadConfig() {
 		model: modelEnv !== void 0 && modelEnv.length > 0 ? modelEnv : asString(policy["model"], DEFAULT_MODEL),
 		apiKey,
 		apiKeySource,
-		endpoint: endpointEnv !== void 0 && endpointEnv.length > 0 ? endpointEnv : asString(policy["endpoint"], DEFAULT_ENDPOINT),
+		endpoint: validateEndpoint(endpointEnv !== void 0 && endpointEnv.length > 0 ? endpointEnv : asString(policy["endpoint"], DEFAULT_ENDPOINT)),
 		autoApproveMinConfidence: envFloat("AUTOGATE_MIN_CONFIDENCE", asNumber(thresholds["auto_approve_min_confidence"], asNumber(defThresholds["auto_approve_min_confidence"], .8)), .5, 1),
 		riskDenyThreshold: envFloat("AUTOGATE_DENY_THRESHOLD", asNumber(thresholds["risk_deny"], asNumber(defThresholds["risk_deny"], .65)), .01, 1),
 		riskAskThreshold: envFloat("AUTOGATE_ASK_THRESHOLD", asNumber(thresholds["risk_ask"], asNumber(defThresholds["risk_ask"], .45)), .01, 1),

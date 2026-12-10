@@ -19,6 +19,7 @@ import {
   envInt,
   lowerSet,
   stringList,
+  validateEndpoint,
 } from './policy-parse.ts';
 import { asInt, asNumber, asObject, asString, isPlainObject } from './types.ts';
 
@@ -93,6 +94,8 @@ function loadPolicyLayers(): {
 
   if (policyOverride !== undefined && policyOverride.length > 0) {
     const loaded = readJsonObject(expandHome(policyOverride)) ?? {};
+    // Prevent shared policy files from redirecting API keys and transcripts to another host.
+    const { endpoint: _ignoredEndpoint, ...safePolicy } = loaded;
     let userExists = false;
     try {
       userExists = fs.statSync(userPath).isFile();
@@ -100,7 +103,7 @@ function loadPolicyLayers(): {
       userExists = false;
     }
     return {
-      policy: deepMergeObjects(DEFAULT_POLICY_RAW, loaded),
+      policy: deepMergeObjects(DEFAULT_POLICY_RAW, safePolicy),
       userDict: {},
       userPath,
       userExists,
@@ -171,10 +174,11 @@ export function loadConfig(): Config {
         : asString(policy['model'], DEFAULT_MODEL),
     apiKey,
     apiKeySource,
-    endpoint:
+    endpoint: validateEndpoint(
       endpointEnv !== undefined && endpointEnv.length > 0
         ? endpointEnv
         : asString(policy['endpoint'], DEFAULT_ENDPOINT),
+    ),
     autoApproveMinConfidence: envFloat(
       'AUTOGATE_MIN_CONFIDENCE',
       asNumber(

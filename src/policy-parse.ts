@@ -6,6 +6,7 @@ import type {
   ReadonlyConfig,
 } from './types.ts';
 
+import { DEFAULT_ENDPOINT } from './default-policy.ts';
 import {
   asBool,
   asObject,
@@ -14,6 +15,27 @@ import {
   isPlainObject,
   VERDICT_KEY,
 } from './types.ts';
+
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+export function validateEndpoint(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) {
+    return DEFAULT_ENDPOINT;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:') {
+      return parsed.href;
+    }
+    if (parsed.protocol === 'http:' && LOOPBACK_HOSTS.has(parsed.hostname)) {
+      return parsed.href;
+    }
+  } catch {
+    // Fall back to default endpoint on malformed URLs.
+  }
+  return DEFAULT_ENDPOINT;
+}
 
 export function envFloat(
   name: string,

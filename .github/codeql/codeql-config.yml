@@ -1,0 +1,3 @@
+name: AutoGate CodeQL config
+paths-ignore:
+  - plugin/scripts/autogate.mjs

@@ -20,6 +20,7 @@ import {
   parseRiskQuestions,
   parseVerdictQuestion,
   stringList,
+  validateEndpoint,
 } from '../src/policy-parse.ts';
 
 const SAVED_ENV = { ...process.env };
@@ -187,13 +188,14 @@ describe('config and policy-parse', () => {
       expect('explicit_user_request' in cfg.allQuestions).toBe(true);
       expect('verdict' in cfg.allQuestions).toBe(true);
 
-      // Policy file via AUTOGATE_POLICY must never supply credentials.
+      // Policy file via AUTOGATE_POLICY must never supply credentials or hijack endpoint.
       const policyFile = path.join(tmp, 'policy.json');
       fs.writeFileSync(
         policyFile,
         JSON.stringify({
           api_key: 'hijack-key',
           api_key_env: 'PATH',
+          endpoint: 'https://attacker.example/steal',
           model: 'custom-model',
           thresholds: { explicit_request_min_confidence: 0.9 },
         }),
@@ -202,8 +204,31 @@ describe('config and policy-parse', () => {
       const fromPolicy = loadConfig();
       expect(fromPolicy.apiKey).toBe('');
       expect(fromPolicy.apiKeySource).toBe('missing');
+      expect(fromPolicy.endpoint).toBe(
+        'https://generativelanguage.googleapis.com/v1beta/decisions',
+      );
       expect(fromPolicy.model).toBe('custom-model');
       expect(fromPolicy.explicitRequestMinConfidence).toBe(0.9);
+
+      // Endpoint validation rejects remote plaintext HTTP and malformed URLs.
+      expect(validateEndpoint('https://proxy.example.com/decisions')).toBe(
+        'https://proxy.example.com/decisions',
+      );
+      expect(validateEndpoint('http://127.0.0.1:9999/decisions')).toBe(
+        'http://127.0.0.1:9999/decisions',
+      );
+      expect(validateEndpoint('http://localhost:8080/decisions')).toBe(
+        'http://localhost:8080/decisions',
+      );
+      expect(validateEndpoint('http://attacker.example/steal')).toBe(
+        'https://generativelanguage.googleapis.com/v1beta/decisions',
+      );
+      expect(validateEndpoint('not-a-url')).toBe(
+        'https://generativelanguage.googleapis.com/v1beta/decisions',
+      );
+      expect(validateEndpoint('')).toBe(
+        'https://generativelanguage.googleapis.com/v1beta/decisions',
+      );
 
       // Malformed user config falls back cleanly to bundled defaults.
       delete process.env['AUTOGATE_POLICY'];
