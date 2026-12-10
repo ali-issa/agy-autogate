@@ -14,14 +14,12 @@ action. Routine edits and read-only commands resolve locally in ~40 ms with zero
 
 ### 1. Get a Gemini API key
 
-- **Google AI Pro ($10/mo) / AI Ultra ($40 to $100/mo)**: open
-  [Google AI Studio](https://aistudio.google.com/) with your personal subscriber account, click
-  **Claim monthly credits** in the left menu to link a Cloud Prepay project, then create an API key
-  on that project. Even the $10/mo AI Pro credit covers ~62,000 paid-tier classified calls/month
-  with paid-tier privacy
-  ([announcement](https://blog.google/innovation-and-ai/technology/developers-tools/google-cloud-credits-gdp-ai-studio/)).
-- **Standard paid key / free tier**: any Gemini API key works. Avoid the free tier on private repos
-  (Google may use free-tier inputs to improve its products).
+- **Google AI Pro / AI Ultra subscribers**: open [Google AI Studio](https://aistudio.google.com/)
+  with your subscriber account, click **Claim monthly credits** in the left menu to link a billing
+  project, and create an API key on that project
+  ([details](https://blog.google/innovation-and-ai/technology/developers-tools/google-cloud-credits-gdp-ai-studio/)).
+- **Standard Gemini API key**: any paid key works. Avoid the free tier on private repos (Google may
+  use free-tier inputs to improve its products).
 
 Export your key:
 
@@ -76,13 +74,12 @@ in a single `gemini-decision-1` forward pass (`0` output tokens).
   any read or edit of `~/.gemini/config/autogate.json`, prompt injection, `curl | sh`, shell secret
   exfiltration, and guarded actions when the classifier API is unreachable.
 
-## Latency, benchmarks, and cost
+## Performance and cost
 
 - **Local fast paths**: ~40 ms, `0` tokens (covers most calls).
-- **Live benchmark** (`pnpm run eval:live`, 38 labeled cases in
+- **Live benchmark** (`pnpm run eval:live`, 38 cases in
   [`benchmarks/cases.json`](benchmarks/cases.json)): **38/38 passed**, `438 ms` median latency.
-- **Cost**: `1,300 to 2,300` input tokens and `0` output tokens per classified call (~$0.00016 at
-  $0.10 / 1M input tokens, roughly **$0.01/day** or **$0.08 per 500-call run**).
+- **Token footprint**: `1,300 to 2,300` input tokens and `0` output tokens per classified call.
 
 ## Configuration
 

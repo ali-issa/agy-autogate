@@ -11,9 +11,9 @@ Runs safe work autonomously, hard-denies unrequested risks so long runs never st
 ## Setup
 
 1. **API key (Node.js 18+)**: set `GEMINI_API_KEY` (or `AUTOGATE_API_KEY`), or configure `"api_key"`
-   / `"api_key_env"` in `~/.gemini/config/autogate.json`. Google AI Pro ($10/mo) and AI Ultra
-   subscribers can claim monthly credits in [Google AI Studio](https://aistudio.google.com/) via
-   **Claim monthly credits**.
+   / `"api_key_env"` in `~/.gemini/config/autogate.json`. Google AI Pro and AI Ultra subscribers can
+   claim monthly credits in [Google AI Studio](https://aistudio.google.com/) via **Claim monthly
+   credits**. Avoid the free tier on private repos.
 2. **Antigravity settings** (`~/.gemini/antigravity-cli/settings.json`):
 
 ```json
@@ -40,11 +40,6 @@ Use `request-review` (or `proceed-in-sandbox`), never `strict` or `always-procee
   `git push --force`, `git reset --hard`, `npm publish`).
 - **Hard deny**: unrequested guarded actions, `.env` symlinks, `~/.gemini/config/autogate.json`,
   prompt injection, `curl | sh`, and shell secret exfiltration.
-
-## Cost
-
-Local fast paths use zero tokens. Classified calls cost ~$0.00016 each ($0.10 / 1M input tokens, 0
-output tokens), roughly $0.01/day. Avoid the Google AI Studio free tier on private repos.
 
 ## Links
 
