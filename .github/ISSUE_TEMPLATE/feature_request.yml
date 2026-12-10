@@ -1,0 +1,36 @@
+name: Feature request
+description: Propose a change to policy defaults, local guards, runtimes, or the plugin bundle.
+labels: [enhancement]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Component
+      options:
+        - Antigravity plugin bundle
+        - Policy and thresholds (policy.json)
+        - Read-only command fast-allow
+        - Deletion and VCS guards
+        - Decisions API client / transcript projection
+        - Go / Node.js / Python parity
+        - Documentation or CI
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What workflow is blocked, too noisy, or unsafe today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: Describe the expected decision in both interactive and unattended modes.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered

@@ -3,12 +3,27 @@
   "name": "autogate",
   "displayName": "AutoGate",
   "version": "0.1.0",
-  "description": "PreToolUse permission classifier backed by the Gemini Decisions API.",
-  "author": {
-    "name": "AutoGate Contributors"
-  },
+  "description": "PreToolUse permission classifier backed by the Gemini Decisions API, with fast local guards and interactive or unattended autonomous modes.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
-    "Show my active AutoGate hook and explain its current policy thresholds"
+    "Show my active AutoGate hook and explain its current policy thresholds",
+    "Check my Antigravity toolPermission and agentMode settings for AutoGate",
+    "Explain the differences between AutoGate interactive and unattended modes"
+  ],
+  "author": {
+    "name": "Ali Issa",
+    "url": "https://github.com/ali-issa"
+  },
+  "homepage": "https://github.com/ali-issa/agy-autogate",
+  "repository": "https://github.com/ali-issa/agy-autogate",
+  "license": "MIT",
+  "keywords": [
+    "permissions",
+    "security",
+    "hooks",
+    "classifier",
+    "safety",
+    "autonomous",
+    "guard"
   ]
 }
