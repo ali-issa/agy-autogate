@@ -4,8 +4,8 @@
 
 ## Checklist
 
-- [ ] Behavioral parity maintained across Python, Node.js, and Go runtimes
-- [ ] Tests added or updated (`go/main_test.go` and `tests/conformance.py`)
-- [ ] `make check` and `make validate-plugin` pass locally (`pyright` strict 0 errors)
-- [ ] `make sync-policy` run if `policy.json` or `node/autogate.mjs` changed
+- [ ] Unit and E2E tests added or updated under `tests/`
+- [ ] `pnpm run build`, `pnpm run check`, and `pnpm run test:coverage` pass locally (0 warnings, >=
+      90% coverage)
+- [ ] `pnpm run validate:plugin` passes locally
 - [ ] `README.md`, `plugin/README.md`, and `CHANGELOG.md` updated for user-visible changes

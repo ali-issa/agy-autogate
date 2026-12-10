@@ -1,0 +1,51 @@
+{
+  "name": "agy-autogate",
+  "version": "0.3.0",
+  "private": true,
+  "description": "PreToolUse permission classifier for Antigravity (agy), backed by the Gemini Decisions API (gemini-decision-1).",
+  "homepage": "https://github.com/ali-issa/agy-autogate#readme",
+  "bugs": "https://github.com/ali-issa/agy-autogate/issues",
+  "license": "MIT",
+  "author": "Ali Issa (https://github.com/ali-issa)",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ali-issa/agy-autogate.git"
+  },
+  "type": "module",
+  "scripts": {
+    "build": "tsdown",
+    "check": "pnpm run --sequential \"/^check:/\"",
+    "check:build": "node scripts/package-plugin.ts --check",
+    "check:deps": "knip",
+    "check:format": "oxfmt --check",
+    "check:lint": "oxlint --deny-warnings",
+    "check:types": "tsc --noEmit",
+    "eval:live": "node benchmarks/eval-live.ts",
+    "format": "oxfmt",
+    "lint": "oxlint",
+    "lint:fix": "oxlint --fix",
+    "package": "pnpm run build && node scripts/package-plugin.ts",
+    "prepare": "lefthook install",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "test:watch": "vitest",
+    "typecheck": "pnpm run check:types",
+    "validate:plugin": "pnpm run build && agy plugin validate --strict ./plugin"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.2",
+    "@vitest/coverage-v8": "5.0.4",
+    "knip": "6.41.0",
+    "lefthook": "2.2.1",
+    "oxfmt": "0.72.0",
+    "oxlint": "1.87.0",
+    "oxlint-tsgolint": "7.0.2004",
+    "tsdown": "0.23.1",
+    "typescript": "7.0.2",
+    "vitest": "5.0.4"
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "packageManager": "pnpm@12.11.2"
+}

@@ -2,13 +2,13 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "autogate",
   "displayName": "AutoGate",
-  "version": "0.2.3",
-  "description": "PreToolUse permission classifier backed by the Gemini Decisions API, with fast local guards and interactive or unattended autonomous modes.",
+  "version": "0.3.0",
+  "description": "PreToolUse permission classifier backed by the Gemini Decisions API, with fast local guards and automatic confirmation on explicit risky requests.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
     "Show my active AutoGate hook and explain its current policy thresholds",
     "Check my Antigravity toolPermission and agentMode settings for AutoGate",
-    "Explain the differences between AutoGate interactive and unattended modes"
+    "Explain which actions AutoGate auto-approves, prompts for, and denies"
   ],
   "author": {
     "name": "Ali Issa",

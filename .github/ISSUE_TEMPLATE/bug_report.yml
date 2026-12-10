@@ -1,33 +1,12 @@
 name: Bug report
-description: A runtime, guard, or plugin behavior differs from the documentation.
+description: A guard, classifier rule, or plugin behavior differs from the documentation.
 labels: [bug]
 body:
-  - type: dropdown
-    id: runtime
-    attributes:
-      label: Implementation
-      options:
-        - Antigravity plugin (plugin/)
-        - Go binary (go/)
-        - Node.js (node/autogate.mjs)
-        - Python (python/autogate.py)
-        - All runtimes
-    validations:
-      required: true
   - type: input
     id: version
     attributes:
       label: AutoGate and runtime versions
-      placeholder: 'autogate 0.1.0, agy 1.5.27, Node 24.x / Go 1.24 / Python 3.13, macOS 15'
-    validations:
-      required: true
-  - type: dropdown
-    id: mode
-    attributes:
-      label: AutoGate mode
-      options:
-        - interactive (default)
-        - unattended
+      placeholder: 'autogate 0.3.0, agy 1.5.27, Node 24.x, macOS 15'
     validations:
       required: true
   - type: textarea

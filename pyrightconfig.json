@@ -1,9 +1,0 @@
-{
-  "include": [
-    "python",
-    "tests",
-    "scripts"
-  ],
-  "typeCheckingMode": "strict",
-  "pythonVersion": "3.10"
-}
