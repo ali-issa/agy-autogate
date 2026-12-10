@@ -110,6 +110,9 @@ type policyTranscriptLimits struct {
 
 type Config struct {
 	Mode                     string
+	ModeSource               string
+	UserConfigPath           string
+	UserConfigExists         bool
 	Model                    string
 	APIKey                   string
 	Endpoint                 string
@@ -367,19 +370,111 @@ func defaultStateDir() string {
 	return filepath.Join(base, "autogate")
 }
 
-func loadPolicy() policyFile {
+func userConfigPath() string {
+	if override := os.Getenv("AUTOGATE_USER_CONFIG"); override != "" {
+		return expandHome(override)
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(home, ".gemini", "config", "autogate.json")
+}
+
+func parseExplicitMode(raw string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "unattended":
+		return "unattended", true
+	case "interactive":
+		return "interactive", true
+	default:
+		return "", false
+	}
+}
+
+func fileExists(path string) bool {
+	if path == "" {
+		return false
+	}
+	info, err := os.Stat(path)
+	return err == nil && !info.IsDir()
+}
+
+func loadPolicy() (policyFile, string, string, bool) {
 	var p policyFile
 	_ = json.Unmarshal(embeddedPolicy, &p)
 
+	userPath := userConfigPath()
+	userExists := fileExists(userPath)
+
 	if override := os.Getenv("AUTOGATE_POLICY"); override != "" {
+		modeSource := "default"
 		if raw, err := os.ReadFile(expandHome(override)); err == nil {
 			var custom policyFile
 			if json.Unmarshal(raw, &custom) == nil {
+				if _, ok := parseExplicitMode(custom.Mode); ok {
+					modeSource = "policy"
+				}
 				mergePolicy(&p, custom)
 			}
 		}
+		return p, modeSource, userPath, userExists
 	}
-	return p
+
+	if userExists {
+		modeSource := "default"
+		if raw, err := os.ReadFile(userPath); err == nil {
+			var userPolicy policyFile
+			if json.Unmarshal(raw, &userPolicy) == nil {
+				if _, ok := parseExplicitMode(userPolicy.Mode); ok {
+					modeSource = "user_config"
+				}
+				mergePolicy(&p, userPolicy)
+			}
+		}
+		return p, modeSource, userPath, userExists
+	}
+
+	return p, "default", userPath, userExists
+}
+
+func mergeProfile(dst *policyProfile, src policyProfile) {
+	if src.Thresholds.AutoApproveMinConfidence > 0 {
+		dst.Thresholds.AutoApproveMinConfidence = src.Thresholds.AutoApproveMinConfidence
+	}
+	if src.Thresholds.RiskDeny > 0 {
+		dst.Thresholds.RiskDeny = src.Thresholds.RiskDeny
+	}
+	if src.Thresholds.RiskAsk > 0 {
+		dst.Thresholds.RiskAsk = src.Thresholds.RiskAsk
+	}
+	if src.DenialLimits.MaxConsecutive > 0 {
+		dst.DenialLimits.MaxConsecutive = src.DenialLimits.MaxConsecutive
+	}
+	if src.DenialLimits.MaxTotal > 0 {
+		dst.DenialLimits.MaxTotal = src.DenialLimits.MaxTotal
+	}
+	if src.BorderlineDecision != "" {
+		dst.BorderlineDecision = src.BorderlineDecision
+	}
+	if src.BreakerDecision != "" {
+		dst.BreakerDecision = src.BreakerDecision
+	}
+	if src.ErrorDecision != "" {
+		dst.ErrorDecision = src.ErrorDecision
+	}
+	if src.UnsafeDeleteDecision != "" {
+		dst.UnsafeDeleteDecision = src.UnsafeDeleteDecision
+	}
+	if src.DenyOutOfWorkspaceWrites != nil {
+		dst.DenyOutOfWorkspaceWrites = src.DenyOutOfWorkspaceWrites
+	}
+	if src.DenyProtectedEdits != nil {
+		dst.DenyProtectedEdits = src.DenyProtectedEdits
+	}
+	if src.BlockDestructiveVCS != nil {
+		dst.BlockDestructiveVCS = src.BlockDestructiveVCS
+	}
 }
 
 func mergePolicy(dst *policyFile, src policyFile) {
@@ -397,7 +492,9 @@ func mergePolicy(dst *policyFile, src policyFile) {
 			dst.Profiles = make(map[string]policyProfile, len(src.Profiles))
 		}
 		for name, prof := range src.Profiles {
-			dst.Profiles[name] = prof
+			existing := dst.Profiles[name]
+			mergeProfile(&existing, prof)
+			dst.Profiles[name] = existing
 		}
 	}
 	if src.Thresholds.AutoApproveMinConfidence > 0 {
@@ -490,9 +587,14 @@ func boolOrDefault(ptr *bool, fallback bool) bool {
 }
 
 func LoadConfig() Config {
-	p := loadPolicy()
+	p, fileModeSource, userPath, userExists := loadPolicy()
 
-	mode := parseMode(os.Getenv("AUTOGATE_MODE"), parseMode(p.Mode, "interactive"))
+	mode := parseMode(p.Mode, "interactive")
+	modeSource := fileModeSource
+	if envMode, ok := parseExplicitMode(os.Getenv("AUTOGATE_MODE")); ok {
+		mode = envMode
+		modeSource = "env"
+	}
 	unattended := mode == "unattended"
 
 	prof := p.Profiles[mode]
@@ -541,6 +643,9 @@ func LoadConfig() Config {
 
 	return Config{
 		Mode:                     mode,
+		ModeSource:               modeSource,
+		UserConfigPath:           userPath,
+		UserConfigExists:         userExists,
 		Model:                    model,
 		APIKey:                   os.Getenv("GEMINI_API_KEY"),
 		Endpoint:                 endpoint,
@@ -1099,11 +1204,168 @@ func Evaluate(ctx context.Context, client *http.Client, payload HookPayload, cfg
 	return HookResponse{Decision: "auto_approve"}
 }
 
-func main() {
-	fallbackDecision := "force_ask"
-	if parseMode(os.Getenv("AUTOGATE_MODE"), "interactive") == "unattended" {
-		fallbackDecision = "deny"
+const cliUsage = `Usage:
+  autogate                      Run as a PreToolUse hook (reads JSON from stdin)
+  autogate --status             Show resolved mode, config path, and thresholds
+  autogate --set-mode <mode>    Persist mode (interactive or unattended) to user config
+  autogate --help               Show this help
+
+Precedence: AUTOGATE_MODE > AUTOGATE_POLICY > ~/.gemini/config/autogate.json > default
+`
+
+func envOverrideWarning() string {
+	if _, ok := parseExplicitMode(os.Getenv("AUTOGATE_MODE")); ok {
+		return "AUTOGATE_MODE is set in the environment and takes precedence over the user config file"
 	}
+	if os.Getenv("AUTOGATE_POLICY") != "" {
+		return "AUTOGATE_POLICY is set in the environment and takes precedence over the user config file"
+	}
+	return ""
+}
+
+func writeUserMode(targetMode string) int {
+	targetPath := userConfigPath()
+	if targetPath == "" {
+		fmt.Fprintln(os.Stderr, "error: could not resolve user home directory")
+		return 1
+	}
+
+	existing := make(map[string]any)
+	if raw, err := os.ReadFile(targetPath); err == nil {
+		trimmed := bytes.TrimSpace(raw)
+		if len(trimmed) == 0 || trimmed[0] != '{' {
+			fmt.Fprintf(os.Stderr, "error: %s must contain a JSON object\n", targetPath)
+			return 1
+		}
+		if err := json.Unmarshal(trimmed, &existing); err != nil {
+			fmt.Fprintf(os.Stderr, "error: failed to read %s: %v\n", targetPath, err)
+			return 1
+		}
+	} else if !os.IsNotExist(err) {
+		fmt.Fprintf(os.Stderr, "error: failed to read %s: %v\n", targetPath, err)
+		return 1
+	}
+
+	existing["mode"] = targetMode
+	encoded, err := json.MarshalIndent(existing, "", "  ")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: failed to encode config: %v\n", err)
+		return 1
+	}
+	encoded = append(encoded, '\n')
+
+	parent := filepath.Dir(targetPath)
+	if err := os.MkdirAll(parent, 0o755); err != nil {
+		fmt.Fprintf(os.Stderr, "error: failed to create %s: %v\n", parent, err)
+		return 1
+	}
+	tmp, err := os.CreateTemp(parent, ".autogate-*.json")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: failed to write %s: %v\n", targetPath, err)
+		return 1
+	}
+	tmpName := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpName)
+		}
+	}()
+	if _, err := tmp.Write(encoded); err != nil {
+		_ = tmp.Close()
+		fmt.Fprintf(os.Stderr, "error: failed to write %s: %v\n", targetPath, err)
+		return 1
+	}
+	if err := tmp.Close(); err != nil {
+		fmt.Fprintf(os.Stderr, "error: failed to write %s: %v\n", targetPath, err)
+		return 1
+	}
+	if runtime.GOOS != "windows" {
+		_ = os.Chmod(tmpName, 0o600)
+	}
+	if err := os.Rename(tmpName, targetPath); err != nil {
+		fmt.Fprintf(os.Stderr, "error: failed to write %s: %v\n", targetPath, err)
+		return 1
+	}
+	cleanup = false
+
+	out := map[string]any{
+		"mode": targetMode,
+		"path": targetPath,
+	}
+	if warn := envOverrideWarning(); warn != "" {
+		out["warning"] = warn
+	}
+	pretty, _ := json.MarshalIndent(out, "", "  ")
+	_, _ = os.Stdout.Write(append(pretty, '\n'))
+	return 0
+}
+
+func printStatus() int {
+	cfg := LoadConfig()
+	out := map[string]any{
+		"mode":                cfg.Mode,
+		"mode_source":         cfg.ModeSource,
+		"user_config_path":    cfg.UserConfigPath,
+		"user_config_exists":  cfg.UserConfigExists,
+		"model":               cfg.Model,
+		"readonly_fast_allow": cfg.Readonly.Enabled,
+		"thresholds": map[string]float64{
+			"auto_approve_min_confidence": cfg.AutoApproveMinConfidence,
+			"risk_deny":                   cfg.RiskDenyThreshold,
+			"risk_ask":                    cfg.RiskAskThreshold,
+		},
+		"denial_limits": map[string]int{
+			"max_consecutive": cfg.MaxConsecutiveDenials,
+			"max_total":       cfg.MaxTotalDenials,
+		},
+	}
+	pretty, _ := json.MarshalIndent(out, "", "  ")
+	_, _ = os.Stdout.Write(append(pretty, '\n'))
+	return 0
+}
+
+func runCLI(args []string) int {
+	cmd := args[0]
+	if (cmd == "-h" || cmd == "--help" || cmd == "help") && len(args) == 1 {
+		_, _ = os.Stdout.WriteString(cliUsage)
+		return 0
+	}
+	if (cmd == "--status" || cmd == "status") && len(args) == 1 {
+		return printStatus()
+	}
+	if strings.HasPrefix(cmd, "--set-mode=") && len(args) == 1 {
+		rawMode := strings.TrimPrefix(cmd, "--set-mode=")
+		parsed, ok := parseExplicitMode(rawMode)
+		if !ok {
+			fmt.Fprintf(os.Stderr, "error: invalid mode %q (expected 'interactive' or 'unattended')\n", rawMode)
+			return 1
+		}
+		return writeUserMode(parsed)
+	}
+	if cmd == "--set-mode" || cmd == "set-mode" {
+		if len(args) != 2 {
+			fmt.Fprintln(os.Stderr, "error: --set-mode requires exactly one argument: interactive or unattended")
+			return 1
+		}
+		parsed, ok := parseExplicitMode(args[1])
+		if !ok {
+			fmt.Fprintf(os.Stderr, "error: invalid mode %q (expected 'interactive' or 'unattended')\n", args[1])
+			return 1
+		}
+		return writeUserMode(parsed)
+	}
+	fmt.Fprintf(os.Stderr, "error: unknown argument %q (use --set-mode <interactive|unattended>, --status, or --help)\n", cmd)
+	return 2
+}
+
+func main() {
+	if len(os.Args) > 1 {
+		os.Exit(runCLI(os.Args[1:]))
+	}
+
+	cfg := LoadConfig()
+	fallbackDecision := cfg.ErrorDecision
 	var resp HookResponse
 
 	// Always emit a valid fail-closed response; non-zero exits cause the host to fail open.
@@ -1116,7 +1378,6 @@ func main() {
 		if len(trimmed) == 0 || trimmed[0] != '{' || json.Unmarshal(trimmed, &payload) != nil {
 			resp = HookResponse{Decision: fallbackDecision, Reason: "hook error: invalid JSON"}
 		} else {
-			cfg := LoadConfig()
 			client := &http.Client{Timeout: cfg.HTTPTimeout}
 			resp = Evaluate(context.Background(), client, payload, cfg, NewStateStore(cfg.StateDir))
 		}

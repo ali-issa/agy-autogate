@@ -25,17 +25,29 @@ tokens.
 
 ## Modes
 
-- **Interactive** (`AUTOGATE_MODE=interactive`, default): minimal prompts; borderline actions return
-  `ask` and respect Always Allow.
-- **Unattended** (`AUTOGATE_MODE=unattended`): designed for overnight autonomous runs. Never stalls
-  on prompts; deterministically denies out-of-workspace writes, protected config edits, destructive
-  git/gh commands, and unrecoverable deletions while allowing installs and non-destructive git/gh
+- **Interactive** (`interactive`, default): minimal prompts; borderline actions return `ask` and
+  respect Always Allow.
+- **Unattended** (`unattended`): designed for overnight autonomous runs. Never stalls on prompts;
+  deterministically denies out-of-workspace writes, protected config edits, destructive git/gh
+  commands, and unrecoverable deletions while allowing installs and non-destructive git/gh
   workflows.
+
+Switch modes permanently in `~/.gemini/config/autogate.json` (takes effect on the next tool call
+and survives plugin updates), or per session with `AUTOGATE_MODE=unattended`:
+
+```sh
+node ~/.gemini/config/plugins/autogate/scripts/autogate.mjs --set-mode unattended
+node ~/.gemini/config/plugins/autogate/scripts/autogate.mjs --status
+```
 
 ## Configuration
 
-Set `AUTOGATE_POLICY` to override the bundled `scripts/autogate.json`, or tune thresholds with
+Put partial overrides (such as `{"mode": "unattended"}`) in `~/.gemini/config/autogate.json`, set
+`AUTOGATE_POLICY` to replace the bundled policy file, or tune thresholds with
 `AUTOGATE_MIN_CONFIDENCE`, `AUTOGATE_DENY_THRESHOLD`, and `AUTOGATE_ASK_THRESHOLD`.
+
+Precedence: `AUTOGATE_MODE` > `AUTOGATE_POLICY` > `~/.gemini/config/autogate.json` > bundled
+defaults.
 
 ## Cost and free tier
 

@@ -28,12 +28,42 @@ with parallel risk scores and no generated text tokens.
 
 ## Modes
 
-Choose a profile with `AUTOGATE_MODE` or the `mode` field in [`policy.json`](policy.json):
+Switch between `interactive` (default) and `unattended` in any of three ways. Changes to the user
+config file take effect on the next tool call with no restart required:
+
+1. **Persistent user config** (`~/.gemini/config/autogate.json`, survives plugin updates and works
+   in both CLI and Antigravity App/IDE):
+
+```sh
+# Using the installed plugin script
+node ~/.gemini/config/plugins/autogate/scripts/autogate.mjs --set-mode unattended
+node ~/.gemini/config/plugins/autogate/scripts/autogate.mjs --status
+
+# Or using the standalone Go binary
+autogate --set-mode unattended
+autogate --status
+```
+
+You can also edit `~/.gemini/config/autogate.json` directly:
+
+```json
+{
+  "mode": "unattended"
+}
+```
+
+2. **Per-session environment variable**:
 
 ```sh
 agy                            # interactive mode (default)
 AUTOGATE_MODE=unattended agy   # unattended mode (for overnight /goal runs)
 ```
+
+3. **Custom policy file** via `AUTOGATE_POLICY` (sets `mode` alongside full policy overrides).
+
+Precedence: `AUTOGATE_MODE` > `AUTOGATE_POLICY` > `~/.gemini/config/autogate.json` > bundled
+defaults. AutoGate intentionally ignores repo-local config files so untrusted repositories cannot
+weaken your thresholds or guards.
 
 | Action | `interactive` (default) | `unattended` |
 | --- | --- | --- |
@@ -205,6 +235,7 @@ individual settings with environment variables:
 | --- | --- |
 | `GEMINI_API_KEY` | Required |
 | `AUTOGATE_MODE` | `interactive` (`interactive` or `unattended`) |
+| `AUTOGATE_USER_CONFIG` | `~/.gemini/config/autogate.json` |
 | `AUTOGATE_POLICY` | Embedded or sibling config |
 | `AUTOGATE_MODEL` | `gemini-decision-1` |
 | `AUTOGATE_ENDPOINT` | `https://generativelanguage.googleapis.com/v1beta/decisions` |

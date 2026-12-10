@@ -540,30 +540,83 @@ def _parse_verdict_question(raw: object) -> ChoiceQuestion:
     return DEFAULT_VERDICT_QUESTION
 
 
-def _load_policy_dict() -> dict[str, object]:
-    candidates: list[Path] = []
+def _user_config_path() -> Path:
+    override = os.environ.get("AUTOGATE_USER_CONFIG")
+    if override:
+        return Path(os.path.expanduser(override))
+    return Path.home() / ".gemini" / "config" / "autogate.json"
+
+
+def _deep_merge_dicts(
+    base: Mapping[str, object],
+    override: Mapping[str, object],
+) -> dict[str, object]:
+    merged: dict[str, object] = dict(base)
+    for key, val in override.items():
+        existing = merged.get(key)
+        if _is_obj_dict(existing) and _is_obj_dict(val):
+            merged[key] = _deep_merge_dicts(
+                {str(k): v for k, v in existing.items()},
+                {str(k): v for k, v in val.items()},
+            )
+        else:
+            merged[key] = val
+    return merged
+
+
+def _read_json_dict(path: Path) -> dict[str, object] | None:
+    if not path.is_file():
+        return None
+    try:
+        raw: object = json.loads(path.read_text(encoding="utf-8"))
+        if _is_obj_dict(raw):
+            return {str(k): v for k, v in raw.items()}
+    except (OSError, ValueError):
+        return None
+    return None
+
+
+def _parse_explicit_mode(val: object) -> Mode | None:
+    if isinstance(val, str):
+        norm = val.strip().lower()
+        if norm == "interactive":
+            return "interactive"
+        if norm == "unattended":
+            return "unattended"
+    return None
+
+
+def _load_policy_layers() -> tuple[dict[str, object], str, Path, bool]:
+    user_path = _user_config_path()
+    user_exists = user_path.is_file()
     env_policy = os.environ.get("AUTOGATE_POLICY")
     if env_policy:
-        candidates.append(Path(os.path.expanduser(env_policy)))
-    else:
-        script_dir = Path(__file__).resolve().parent
-        candidates.extend(
-            [
-                script_dir / "autogate.json",
-                script_dir / "policy.json",
-                script_dir.parent / "autogate.json",
-                script_dir.parent / "policy.json",
-            ]
-        )
+        loaded = _read_json_dict(Path(os.path.expanduser(env_policy))) or {}
+        mode_source = "policy" if _parse_explicit_mode(loaded.get("mode")) is not None else "default"
+        return loaded, mode_source, user_path, user_exists
 
-    for path in candidates:
-        if path.is_file():
-            try:
-                raw: object = json.loads(path.read_text(encoding="utf-8"))
-                return _as_dict(raw)
-            except (OSError, ValueError):
-                return {}
-    return {}
+    script_dir = Path(__file__).resolve().parent
+    bundled: dict[str, object] = {}
+    for path in (
+        script_dir / "autogate.json",
+        script_dir / "policy.json",
+        script_dir.parent / "autogate.json",
+        script_dir.parent / "policy.json",
+    ):
+        found = _read_json_dict(path)
+        if found is not None:
+            bundled = found
+            break
+
+    user_dict = _read_json_dict(user_path) if user_exists else None
+    if user_dict is not None:
+        merged = _deep_merge_dicts(bundled, user_dict)
+        mode_source = (
+            "user_config" if _parse_explicit_mode(user_dict.get("mode")) is not None else "default"
+        )
+        return merged, mode_source, user_path, user_exists
+
+    return bundled, "default", user_path, user_exists
 
 
 @dataclass(frozen=True, slots=True)
@@ -580,6 +633,9 @@ class ReadonlyConfig:
 @dataclass(frozen=True, slots=True)
 class Config:
     mode: Mode
+    mode_source: str
+    user_config_path: Path
+    user_config_exists: bool
     model: str
     api_key: str
     endpoint: str
@@ -612,9 +668,11 @@ class Config:
 
     @classmethod
     def load(cls) -> Config:
-        policy = _load_policy_dict()
+        policy, file_mode_source, user_path, user_exists = _load_policy_layers()
         policy_mode = _as_mode(policy.get("mode"), "interactive")
-        mode = _as_mode(os.environ.get("AUTOGATE_MODE"), policy_mode)
+        env_mode = _parse_explicit_mode(os.environ.get("AUTOGATE_MODE"))
+        mode: Mode = env_mode if env_mode is not None else policy_mode
+        mode_source = "env" if env_mode is not None else file_mode_source
         unattended = mode == "unattended"
 
         profiles = _as_dict(policy.get("profiles"))
@@ -650,6 +708,9 @@ class Config:
 
         return cls(
             mode=mode,
+            mode_source=mode_source,
+            user_config_path=user_path,
+            user_config_exists=user_exists,
             model=os.environ.get("AUTOGATE_MODEL", _as_str(policy.get("model"), DEFAULT_MODEL)),
             api_key=os.environ.get("GEMINI_API_KEY", ""),
             endpoint=os.environ.get(
@@ -1903,17 +1964,138 @@ def evaluate(payload: HookPayload, cfg: Config, store: StateStore) -> HookRespon
     return HookResponse("auto_approve")
 
 
+CLI_USAGE: Final[str] = (
+    "Usage:\n"
+    "  autogate                      Run as a PreToolUse hook (reads JSON from stdin)\n"
+    "  autogate --status             Show resolved mode, config path, and thresholds\n"
+    "  autogate --set-mode <mode>    Persist mode (interactive or unattended) to user config\n"
+    "  autogate --help               Show this help\n"
+    "\n"
+    "Precedence: AUTOGATE_MODE > AUTOGATE_POLICY > ~/.gemini/config/autogate.json > default\n"
+)
+
+
+def _env_override_warning() -> str | None:
+    if _parse_explicit_mode(os.environ.get("AUTOGATE_MODE")) is not None:
+        return "AUTOGATE_MODE is set in the environment and takes precedence over the user config file"
+    if os.environ.get("AUTOGATE_POLICY"):
+        return "AUTOGATE_POLICY is set in the environment and takes precedence over the user config file"
+    return None
+
+
+def _write_user_mode(target_mode: Mode) -> int:
+    user_path = _user_config_path()
+    existing: dict[str, object] = {}
+    if user_path.exists():
+        try:
+            raw: object = json.loads(user_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            sys.stderr.write(f"error: failed to read {user_path}: {exc}\n")
+            return 1
+        if not _is_obj_dict(raw):
+            sys.stderr.write(f"error: {user_path} must contain a JSON object\n")
+            return 1
+        existing = {str(k): v for k, v in raw.items()}
+
+    existing["mode"] = target_mode
+    try:
+        user_path.parent.mkdir(parents=True, exist_ok=True)
+        encoded = json.dumps(existing, indent=2) + "\n"
+        fd, tmp_name = tempfile.mkstemp(prefix=".autogate-", suffix=".json", dir=str(user_path.parent))
+        try:
+            if os.name != "nt":
+                os.chmod(tmp_name, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(encoded)
+            os.replace(tmp_name, user_path)
+        except Exception:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+            raise
+    except OSError as exc:
+        sys.stderr.write(f"error: failed to write {user_path}: {exc}\n")
+        return 1
+
+    out: dict[str, object] = {"mode": target_mode, "path": str(user_path)}
+    warning = _env_override_warning()
+    if warning is not None:
+        out["warning"] = warning
+    sys.stdout.write(json.dumps(out, indent=2) + "\n")
+    return 0
+
+
+def _print_status() -> int:
+    cfg = Config.load()
+    out: dict[str, object] = {
+        "mode": cfg.mode,
+        "mode_source": cfg.mode_source,
+        "user_config_path": str(cfg.user_config_path),
+        "user_config_exists": cfg.user_config_exists,
+        "model": cfg.model,
+        "readonly_fast_allow": cfg.readonly.enabled,
+        "thresholds": {
+            "auto_approve_min_confidence": cfg.auto_approve_min_confidence,
+            "risk_deny": cfg.risk_deny_threshold,
+            "risk_ask": cfg.risk_ask_threshold,
+        },
+        "denial_limits": {
+            "max_consecutive": cfg.max_consecutive_denials,
+            "max_total": cfg.max_total_denials,
+        },
+    }
+    sys.stdout.write(json.dumps(out, indent=2) + "\n")
+    return 0
+
+
+def _run_cli(argv: list[str]) -> int:
+    cmd = argv[0]
+    if cmd in ("-h", "--help", "help") and len(argv) == 1:
+        sys.stdout.write(CLI_USAGE)
+        return 0
+    if cmd in ("--status", "status") and len(argv) == 1:
+        return _print_status()
+    if cmd.startswith("--set-mode=") and len(argv) == 1:
+        raw_mode = cmd.split("=", 1)[1]
+        parsed = _parse_explicit_mode(raw_mode)
+        if parsed is None:
+            sys.stderr.write(
+                f"error: invalid mode {raw_mode!r} (expected 'interactive' or 'unattended')\n"
+            )
+            return 1
+        return _write_user_mode(parsed)
+    if cmd in ("--set-mode", "set-mode"):
+        if len(argv) != 2:
+            sys.stderr.write("error: --set-mode requires exactly one argument: interactive or unattended\n")
+            return 1
+        parsed = _parse_explicit_mode(argv[1])
+        if parsed is None:
+            sys.stderr.write(
+                f"error: invalid mode {argv[1]!r} (expected 'interactive' or 'unattended')\n"
+            )
+            return 1
+        return _write_user_mode(parsed)
+    sys.stderr.write(
+        f"error: unknown argument {cmd!r} (use --set-mode <interactive|unattended>, --status, or --help)\n"
+    )
+    return 2
+
+
 def main() -> int:
+    if len(sys.argv) > 1:
+        return _run_cli(sys.argv[1:])
+
     fallback_decision: Decision = (
         "deny"
         if _as_mode(os.environ.get("AUTOGATE_MODE"), "interactive") == "unattended"
         else "force_ask"
     )
     try:
-        raw_stdin: object = json.load(sys.stdin)
-        payload = HookPayload.from_json(raw_stdin)
         cfg = Config.load()
         fallback_decision = cfg.error_decision
+        raw_stdin: object = json.load(sys.stdin)
+        payload = HookPayload.from_json(raw_stdin)
         response = evaluate(payload, cfg, StateStore(cfg.state_dir))
     except Exception as exc:
         # Always emit a valid fail-closed response; non-zero exits cause the host to fail open.

@@ -252,3 +252,35 @@ func TestDestructiveVCSChecks(t *testing.T) {
 		}
 	}
 }
+
+func TestUserConfigPrecedenceAndPartialMerge(t *testing.T) {
+	tmp := t.TempDir()
+	userCfg := filepath.Join(tmp, "autogate.json")
+	t.Setenv("AUTOGATE_POLICY", "")
+	t.Setenv("AUTOGATE_MODE", "")
+	t.Setenv("AUTOGATE_USER_CONFIG", userCfg)
+
+	cfg := LoadConfig()
+	if cfg.Mode != "interactive" || cfg.ModeSource != "default" || cfg.UserConfigExists {
+		t.Fatalf("unexpected default config: mode=%s source=%s exists=%v", cfg.Mode, cfg.ModeSource, cfg.UserConfigExists)
+	}
+
+	partial := `{"mode":"interactive","profiles":{"interactive":{"thresholds":{"risk_ask":0.55}}}}`
+	if err := os.WriteFile(userCfg, []byte(partial), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg = LoadConfig()
+	if cfg.Mode != "interactive" || cfg.ModeSource != "user_config" || !cfg.UserConfigExists {
+		t.Fatalf("unexpected user config load: mode=%s source=%s exists=%v", cfg.Mode, cfg.ModeSource, cfg.UserConfigExists)
+	}
+	if cfg.RiskAskThreshold != 0.55 || cfg.RiskDenyThreshold != 0.75 {
+		t.Fatalf("partial profile merge failed: ask=%v deny=%v", cfg.RiskAskThreshold, cfg.RiskDenyThreshold)
+	}
+
+	t.Setenv("AUTOGATE_MODE", "unattended")
+	cfg = LoadConfig()
+	if cfg.Mode != "unattended" || cfg.ModeSource != "env" {
+		t.Fatalf("expected env override: mode=%s source=%s", cfg.Mode, cfg.ModeSource)
+	}
+}
