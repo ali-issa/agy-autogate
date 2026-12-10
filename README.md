@@ -17,8 +17,31 @@ with parallel risk scores and no generated text tokens.
 
 ## Prerequisites
 
-1. Export `GEMINI_API_KEY` in your shell environment.
-2. Configure `~/.gemini/antigravity-cli/settings.json`:
+### 1. Export `GEMINI_API_KEY` (covered by Google AI Pro / Ultra credits)
+
+Google AI Pro ($10/month) and AI Ultra ($40 to $100/month) subscribers receive recurring monthly
+Google Developer Program cloud credits inside Google AI Studio (valid for 12 months). At $0.10 per
+1M input tokens, even the $10/month AI Pro credit covers roughly 66,000 paid-tier classified calls
+per month with paid-tier rate limits and data privacy.
+
+To claim your credits and create a key:
+
+1. Open [Google AI Studio](https://aistudio.google.com/) signed in with the same personal Google
+   account that holds your Google AI Pro or AI Ultra subscription (Workspace and family-shared
+   accounts are typically excluded).
+2. In the left navigation menu, click **Claim monthly credits** and complete the guided setup to
+   link a Cloud Prepay billing account (initial Prepay setup typically requires a minimum deposit
+   such as $5; monthly credits are drawn down first before touching paid funds, and the generic
+   $300 GCP free-trial credit does not apply to Gemini API usage).
+3. Open **API keys**, create or select a key attached to that billing-linked project, and export it
+   in your shell (`export GEMINI_API_KEY="..."`).
+
+See Google's announcement for details:
+[Google Cloud credits in AI Studio](https://blog.google/innovation-and-ai/technology/developers-tools/google-cloud-credits-gdp-ai-studio/).
+You can also use any standard paid Gemini API key, or the Google AI Studio free tier for
+non-private testing (see [Pricing and free tier](#pricing-and-free-tier)).
+
+### 2. Configure `~/.gemini/antigravity-cli/settings.json`
 
 ```json
 {
@@ -190,29 +213,14 @@ session length.
   1,500-token call costs about $0.00015 (roughly 6,600 classified calls per $1). Expect roughly
   $0.008 to $0.015 per interactive workday (50 to 100 classified calls after fast paths), or about
   $0.075 for a 500-call unattended run.
-- **Google AI Pro and Ultra monthly credits**: subscribers receive recurring monthly Google
-  Developer Program cloud credits directly inside Google AI Studio ($10/month on AI Pro; $40 to
-  $100/month on AI Ultra, valid for 12 months). Even the $10/month AI Pro credit covers roughly
-  66,000 paid-tier classified calls per month with paid-tier rate limits and data privacy.
+- **Google AI Pro and Ultra monthly credits**: subscribers receive $10/month (AI Pro) or $40 to
+  $100/month (AI Ultra) in Google AI Studio cloud credits, covering paid-tier usage and privacy
+  (see [Prerequisites](#1-export-gemini_api_key-covered-by-google-ai-pro--ultra-credits) above for
+  setup steps).
 - **Free tier**: available in Google AI Studio for testing and prototyping (around 200 RPM and
   10,000 RPD; verify current quotas in Google AI Studio). Google may use free-tier inputs to
   improve its products, so use a paid API key (or a credit-linked paid key) on private or
   proprietary repositories.
-
-### Claiming AI Pro or Ultra credits for `GEMINI_API_KEY`
-
-1. Open [Google AI Studio](https://aistudio.google.com/) signed in with the same personal Google
-   account that holds your Google AI Pro or AI Ultra subscription (Workspace and family-shared
-   accounts are typically excluded).
-2. In the left navigation menu, click **Claim monthly credits** and complete the guided Google
-   Developer Program setup to link a Cloud Prepay billing account (initial Prepay setup typically
-   requires a minimum deposit such as $5; promotional credits are drawn down first before touching
-   paid funds, and the generic $300 GCP free-trial credit does not apply to Gemini API usage).
-3. In Google AI Studio, open **API keys**, create or select an API key attached to that
-   billing-linked project, and export it as `GEMINI_API_KEY` in your shell.
-
-See Google's announcement for details:
-[Google Cloud credits in AI Studio](https://blog.google/innovation-and-ai/technology/developers-tools/google-cloud-credits-gdp-ai-studio/).
 
 ## Installation
 
