@@ -7,6 +7,24 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-09
+
+### Added
+
+- Persistent user config file at `~/.gemini/config/autogate.json` (overridable via
+  `AUTOGATE_USER_CONFIG`) that survives plugin updates and applies immediately on the next tool
+  call without restarting Antigravity.
+- Deep-merge support for partial user config overrides across Python, Node.js, and Go (for
+  example, setting only `{"mode": "unattended"}` or overriding a single profile threshold).
+- CLI subcommands and flags across all three runtimes: `--status` (inspect resolved mode, source,
+  and thresholds), `--set-mode <interactive|unattended>` (atomically update user config with
+  `0600` permissions while preserving existing keys), and `--help`.
+
+### Fixed
+
+- Fail-closed fallback on malformed hook stdin now respects `unattended` mode configured through
+  `~/.gemini/config/autogate.json` or `AUTOGATE_POLICY`, not only `AUTOGATE_MODE`.
+
 ## [0.1.0] - 2026-12-09
 
 ### Added

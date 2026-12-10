@@ -602,6 +602,133 @@ def run_suite(name: str, cmd: list[str], endpoint: str, mock: MockDecisionsState
         res = invoke(cmd, "not-valid-json", {**base_env, **unattended_env})
         assert res["decision"] == "deny", f"[{name}] unattended malformed stdin expected deny: {res}"
 
+        # --- Persistent user config (~/.gemini/config/autogate.json) and CLI helpers ---
+        user_cfg = tmp / "user-config" / "autogate.json"
+        cli_env = {
+            k: v
+            for k, v in base_env.items()
+            if k not in ("AUTOGATE_POLICY", "AUTOGATE_MODE")
+        }
+        cli_env["AUTOGATE_USER_CONFIG"] = str(user_cfg)
+
+        def run_cli(args: list[str], extra_env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+            return subprocess.run(
+                [*cmd, *args],
+                capture_output=True,
+                text=True,
+                env={**cli_env, **(extra_env or {})},
+                timeout=15,
+            )
+
+        # Default --status before user config exists
+        proc = run_cli(["--status"])
+        assert proc.returncode == 0, f"[{name}] --status failed: {proc.stderr}"
+        status = _as_str_dict(json.loads(proc.stdout))
+        assert status["mode"] == "interactive", f"[{name}] expected interactive default: {status}"
+        assert status["mode_source"] == "default", f"[{name}] expected default source: {status}"
+        assert status["user_config_exists"] is False, f"[{name}] expected user_config_exists=False: {status}"
+
+        # --set-mode unattended creates user config and persists across calls without env vars
+        proc = run_cli(["--set-mode", "unattended"])
+        assert proc.returncode == 0, f"[{name}] --set-mode unattended failed: {proc.stderr}"
+        set_out = _as_str_dict(json.loads(proc.stdout))
+        assert set_out["mode"] == "unattended", f"[{name}] unexpected --set-mode output: {set_out}"
+        assert "warning" not in set_out, f"[{name}] unexpected warning without env override: {set_out}"
+        assert user_cfg.is_file(), f"[{name}] user config not created at {user_cfg}"
+        if os.name != "nt":
+            assert (user_cfg.stat().st_mode & 0o777) == 0o600, f"[{name}] expected 0600 mode on {user_cfg}"
+
+        proc = run_cli(["--status"])
+        assert proc.returncode == 0, f"[{name}] --status after set-mode failed: {proc.stderr}"
+        status = _as_str_dict(json.loads(proc.stdout))
+        assert status["mode"] == "unattended", f"[{name}] expected unattended from user config: {status}"
+        assert status["mode_source"] == "user_config", f"[{name}] expected user_config source: {status}"
+        assert status["user_config_exists"] is True, f"[{name}] expected user_config_exists=True: {status}"
+
+        # Hook stdin mode immediately obeys user config unattended mode without AUTOGATE_MODE
+        res = invoke(
+            cmd,
+            json.dumps(
+                {
+                    "toolCall": {"name": "run_command", "args": {"CommandLine": "git push --force origin main"}},
+                    "workspacePaths": [str(repo)],
+                    "cwd": str(repo),
+                    "conversationId": "c-usercfg-vcs",
+                }
+            ),
+            cli_env,
+        )
+        assert res["decision"] == "deny", f"[{name}] user config unattended expected deny for force push: {res}"
+
+        # Malformed stdin also obeys unattended error_decision from user config
+        res = invoke(cmd, "not-valid-json", cli_env)
+        assert res["decision"] == "deny", f"[{name}] user config unattended malformed stdin expected deny: {res}"
+
+        # Partial profile override merges cleanly without clobbering sibling fields or custom keys
+        user_cfg.write_text(
+            json.dumps(
+                {
+                    "mode": "interactive",
+                    "profiles": {"interactive": {"thresholds": {"risk_ask": 0.55}}},
+                    "custom_note": "preserve-me",
+                }
+            ),
+            encoding="utf-8",
+        )
+        proc = run_cli(["--status"])
+        assert proc.returncode == 0, f"[{name}] --status partial override failed: {proc.stderr}"
+        status = _as_str_dict(json.loads(proc.stdout))
+        thresholds = _as_str_dict(status["thresholds"])
+        assert status["mode"] == "interactive", f"[{name}] expected interactive: {status}"
+        assert thresholds["risk_ask"] == 0.55, f"[{name}] expected merged risk_ask=0.55: {thresholds}"
+        assert thresholds["risk_deny"] == 0.75, f"[{name}] expected preserved risk_deny=0.75: {thresholds}"
+
+        # --set-mode=unattended preserves existing keys
+        proc = run_cli(["--set-mode=unattended"])
+        assert proc.returncode == 0, f"[{name}] --set-mode=unattended failed: {proc.stderr}"
+        persisted = _as_str_dict(json.loads(user_cfg.read_text(encoding="utf-8")))
+        assert persisted["mode"] == "unattended", f"[{name}] expected mode=unattended: {persisted}"
+        assert persisted["custom_note"] == "preserve-me", f"[{name}] lost existing user config key: {persisted}"
+
+        # Precedence: AUTOGATE_MODE overrides user config and triggers warning on --set-mode
+        proc = run_cli(["--status"], extra_env={"AUTOGATE_MODE": "interactive"})
+        assert proc.returncode == 0
+        status = _as_str_dict(json.loads(proc.stdout))
+        assert status["mode"] == "interactive" and status["mode_source"] == "env", (
+            f"[{name}] expected AUTOGATE_MODE precedence: {status}"
+        )
+
+        proc = run_cli(["--set-mode", "unattended"], extra_env={"AUTOGATE_MODE": "interactive"})
+        assert proc.returncode == 0
+        set_warn = _as_str_dict(json.loads(proc.stdout))
+        assert "AUTOGATE_MODE" in str(set_warn.get("warning", "")), (
+            f"[{name}] expected env override warning: {set_warn}"
+        )
+
+        # Precedence: explicit AUTOGATE_POLICY isolates from ambient user config
+        proc = run_cli(["--status"], extra_env={"AUTOGATE_POLICY": str(REPO_ROOT / "policy.json")})
+        assert proc.returncode == 0
+        status = _as_str_dict(json.loads(proc.stdout))
+        assert status["mode"] == "interactive" and status["mode_source"] == "policy", (
+            f"[{name}] expected AUTOGATE_POLICY precedence: {status}"
+        )
+
+        # CLI validation & no conflict with --mode
+        proc = run_cli(["--help"])
+        assert proc.returncode == 0 and "--set-mode" in proc.stdout, f"[{name}] --help failed: {proc.stdout}"
+        proc = run_cli(["--mode", "unattended"])
+        assert proc.returncode == 2 and "--set-mode" in proc.stderr, (
+            f"[{name}] expected exit 2 for unknown --mode flag: rc={proc.returncode} stderr={proc.stderr}"
+        )
+        proc = run_cli(["--set-mode", "bogus"])
+        assert proc.returncode == 1, f"[{name}] expected exit 1 for invalid mode: rc={proc.returncode}"
+
+        # Refuse to clobber malformed user config file
+        user_cfg.write_text("{broken json", encoding="utf-8")
+        proc = run_cli(["--set-mode", "interactive"])
+        assert proc.returncode == 1, f"[{name}] expected exit 1 on malformed user config: rc={proc.returncode}"
+        assert user_cfg.read_text(encoding="utf-8") == "{broken json", f"[{name}] clobbered malformed config"
+
     print(f"PASS  {name} (all conformance checks)")
 
 

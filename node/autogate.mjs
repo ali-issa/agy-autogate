@@ -442,38 +442,107 @@ function defaultStateDir() {
   return path.join(os.tmpdir(), `autogate${uid}`);
 }
 
-function loadPolicyFile() {
-  const candidates = [];
-  if (process.env.AUTOGATE_POLICY) {
-    candidates.push(expandHome(process.env.AUTOGATE_POLICY));
-  } else {
-    const scriptDir = path.dirname(fileURLToPath(import.meta.url));
-    candidates.push(
-      path.join(scriptDir, "autogate.json"),
-      path.join(scriptDir, "policy.json"),
-      path.join(path.dirname(scriptDir), "autogate.json"),
-      path.join(path.dirname(scriptDir), "policy.json"),
-    );
+function userConfigPath() {
+  if (process.env.AUTOGATE_USER_CONFIG) {
+    return expandHome(process.env.AUTOGATE_USER_CONFIG);
   }
+  return path.join(os.homedir(), ".gemini", "config", "autogate.json");
+}
 
-  for (const candidate of candidates) {
-    try {
-      if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
-        return asObject(JSON.parse(fs.readFileSync(candidate, "utf8")));
-      }
-    } catch {
-      return {};
+function isPlainObject(val) {
+  return val !== null && typeof val === "object" && !Array.isArray(val);
+}
+
+function deepMergeObjects(base, override) {
+  const merged = { ...base };
+  for (const [key, val] of Object.entries(override)) {
+    if (isPlainObject(merged[key]) && isPlainObject(val)) {
+      merged[key] = deepMergeObjects(merged[key], val);
+    } else {
+      merged[key] = val;
     }
   }
-  return {};
+  return merged;
+}
+
+function parseExplicitMode(val) {
+  if (typeof val !== "string") return null;
+  const norm = val.trim().toLowerCase();
+  if (norm === "interactive" || norm === "unattended") return norm;
+  return null;
+}
+
+function readJsonObject(filePath) {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(filePath, "utf8"));
+    return isPlainObject(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function loadPolicyLayers() {
+  const userPath = userConfigPath();
+
+  if (process.env.AUTOGATE_POLICY) {
+    const loaded = readJsonObject(expandHome(process.env.AUTOGATE_POLICY)) ?? {};
+    const modeSource =
+      parseExplicitMode(loaded.mode) !== null ? "policy" : "default";
+    let userExists = false;
+    try {
+      userExists = fs.statSync(userPath).isFile();
+    } catch {
+      userExists = false;
+    }
+    return { policy: loaded, modeSource, userPath, userExists };
+  }
+
+  const scriptDir = path.dirname(fileURLToPath(import.meta.url));
+  let bundled = {};
+  for (const candidate of [
+    path.join(scriptDir, "autogate.json"),
+    path.join(scriptDir, "policy.json"),
+    path.join(path.dirname(scriptDir), "autogate.json"),
+    path.join(path.dirname(scriptDir), "policy.json"),
+  ]) {
+    const found = readJsonObject(candidate);
+    if (found !== null) {
+      bundled = found;
+      break;
+    }
+  }
+
+  let userRaw = null;
+  let userExists = false;
+  try {
+    userRaw = fs.readFileSync(userPath, "utf8");
+    userExists = true;
+  } catch {
+    userExists = false;
+  }
+  if (userRaw !== null) {
+    try {
+      const parsed = JSON.parse(userRaw);
+      if (isPlainObject(parsed)) {
+        const merged = deepMergeObjects(bundled, parsed);
+        const modeSource =
+          parseExplicitMode(parsed.mode) !== null ? "user_config" : "default";
+        return { policy: merged, modeSource, userPath, userExists };
+      }
+    } catch {
+      // Malformed user config falls back to bundled defaults during hook runs.
+    }
+  }
+
+  return { policy: bundled, modeSource: "default", userPath, userExists };
 }
 
 function loadConfig() {
-  const policy = loadPolicyFile();
-  const mode = asMode(
-    process.env.AUTOGATE_MODE,
-    asMode(policy.mode, "interactive"),
-  );
+  const { policy, modeSource: fileModeSource, userPath, userExists } =
+    loadPolicyLayers();
+  const envMode = parseExplicitMode(process.env.AUTOGATE_MODE);
+  const mode = envMode ?? asMode(policy.mode, "interactive");
+  const modeSource = envMode !== null ? "env" : fileModeSource;
   const defProfile = DEFAULT_POLICY.profiles[mode];
   const profile = asObject(asObject(policy.profiles)[mode]);
   const thresholds =
@@ -532,6 +601,9 @@ function loadConfig() {
 
   return {
     mode,
+    modeSource,
+    userConfigPath: userPath,
+    userConfigExists: userExists,
     model:
       process.env.AUTOGATE_MODEL ??
       asString(policy.model, DEFAULT_POLICY.model),
@@ -1940,13 +2012,172 @@ async function readStdin() {
   return Buffer.concat(chunks).toString("utf8");
 }
 
+const CLI_USAGE =
+  "Usage:\n" +
+  "  autogate                      Run as a PreToolUse hook (reads JSON from stdin)\n" +
+  "  autogate --status             Show resolved mode, config path, and thresholds\n" +
+  "  autogate --set-mode <mode>    Persist mode (interactive or unattended) to user config\n" +
+  "  autogate --help               Show this help\n" +
+  "\n" +
+  "Precedence: AUTOGATE_MODE > AUTOGATE_POLICY > ~/.gemini/config/autogate.json > default\n";
+
+function envOverrideWarning() {
+  if (parseExplicitMode(process.env.AUTOGATE_MODE) !== null) {
+    return "AUTOGATE_MODE is set in the environment and takes precedence over the user config file";
+  }
+  if (process.env.AUTOGATE_POLICY) {
+    return "AUTOGATE_POLICY is set in the environment and takes precedence over the user config file";
+  }
+  return null;
+}
+
+function writeUserMode(targetMode) {
+  const targetPath = userConfigPath();
+  let existing = {};
+  let rawText = null;
+  try {
+    rawText = fs.readFileSync(targetPath, "utf8");
+  } catch (err) {
+    if (!err || err.code !== "ENOENT") {
+      const msg = err instanceof Error ? err.message : String(err);
+      process.stderr.write(`error: failed to read ${targetPath}: ${msg}\n`);
+      return 1;
+    }
+  }
+  if (rawText !== null) {
+    let raw;
+    try {
+      raw = JSON.parse(rawText);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      process.stderr.write(`error: failed to read ${targetPath}: ${msg}\n`);
+      return 1;
+    }
+    if (!isPlainObject(raw)) {
+      process.stderr.write(`error: ${targetPath} must contain a JSON object\n`);
+      return 1;
+    }
+    existing = { ...raw };
+  }
+
+  existing.mode = targetMode;
+  const parent = path.dirname(targetPath);
+  const tmpPath = path.join(
+    parent,
+    `.autogate-${process.pid}-${Date.now()}.json`,
+  );
+  try {
+    fs.mkdirSync(parent, { recursive: true });
+    fs.writeFileSync(tmpPath, `${JSON.stringify(existing, null, 2)}\n`, {
+      encoding: "utf8",
+      mode: 0o600,
+    });
+    if (process.platform !== "win32") {
+      try {
+        fs.chmodSync(tmpPath, 0o600);
+      } catch {
+        // Ignore chmod errors on restricted filesystems.
+      }
+    }
+    fs.renameSync(tmpPath, targetPath);
+  } catch (err) {
+    try {
+      fs.unlinkSync(tmpPath);
+    } catch {
+      // Best-effort cleanup.
+    }
+    const msg = err instanceof Error ? err.message : String(err);
+    process.stderr.write(`error: failed to write ${targetPath}: ${msg}\n`);
+    return 1;
+  }
+
+  const out = { mode: targetMode, path: targetPath };
+  const warning = envOverrideWarning();
+  if (warning !== null) out.warning = warning;
+  process.stdout.write(`${JSON.stringify(out, null, 2)}\n`);
+  return 0;
+}
+
+function printStatus() {
+  const cfg = loadConfig();
+  const out = {
+    mode: cfg.mode,
+    mode_source: cfg.modeSource,
+    user_config_path: cfg.userConfigPath,
+    user_config_exists: cfg.userConfigExists,
+    model: cfg.model,
+    readonly_fast_allow: cfg.readonly.enabled,
+    thresholds: {
+      auto_approve_min_confidence: cfg.autoApproveMinConfidence,
+      risk_deny: cfg.riskDenyThreshold,
+      risk_ask: cfg.riskAskThreshold,
+    },
+    denial_limits: {
+      max_consecutive: cfg.maxConsecutiveDenials,
+      max_total: cfg.maxTotalDenials,
+    },
+  };
+  process.stdout.write(`${JSON.stringify(out, null, 2)}\n`);
+  return 0;
+}
+
+function runCli(argv) {
+  const cmd = argv[0];
+  if ((cmd === "-h" || cmd === "--help" || cmd === "help") && argv.length === 1) {
+    process.stdout.write(CLI_USAGE);
+    return 0;
+  }
+  if ((cmd === "--status" || cmd === "status") && argv.length === 1) {
+    return printStatus();
+  }
+  if (cmd.startsWith("--set-mode=") && argv.length === 1) {
+    const rawMode = cmd.slice("--set-mode=".length);
+    const parsed = parseExplicitMode(rawMode);
+    if (parsed === null) {
+      process.stderr.write(
+        `error: invalid mode "${rawMode}" (expected 'interactive' or 'unattended')\n`,
+      );
+      return 1;
+    }
+    return writeUserMode(parsed);
+  }
+  if (cmd === "--set-mode" || cmd === "set-mode") {
+    if (argv.length !== 2) {
+      process.stderr.write(
+        "error: --set-mode requires exactly one argument: interactive or unattended\n",
+      );
+      return 1;
+    }
+    const parsed = parseExplicitMode(argv[1]);
+    if (parsed === null) {
+      process.stderr.write(
+        `error: invalid mode "${argv[1]}" (expected 'interactive' or 'unattended')\n`,
+      );
+      return 1;
+    }
+    return writeUserMode(parsed);
+  }
+  process.stderr.write(
+    `error: unknown argument "${cmd}" (use --set-mode <interactive|unattended>, --status, or --help)\n`,
+  );
+  return 2;
+}
+
 async function main() {
+  const argv = process.argv.slice(2);
+  if (argv.length > 0) {
+    process.exitCode = runCli(argv);
+    return;
+  }
+
   let fallbackDecision =
     asMode(process.env.AUTOGATE_MODE, "interactive") === "unattended"
       ? "deny"
       : "force_ask";
   let response;
   try {
+    const cfg = loadConfig();
+    fallbackDecision = cfg.errorDecision;
     const raw = JSON.parse(await readStdin());
     if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
       throw new Error("payload must be a JSON object");
@@ -1963,8 +2194,6 @@ async function main() {
       transcriptPath: asString(raw.transcriptPath),
       lastUserInput: asString(raw.lastUserInput),
     };
-    const cfg = loadConfig();
-    fallbackDecision = cfg.errorDecision;
     response = await evaluate(payload, cfg, new StateStore(cfg.stateDir));
   } catch (err) {
     // Always emit a valid fail-closed response; non-zero exits cause the host to fail open.
