@@ -78,8 +78,15 @@ Local fast paths (file reads, workspace edits, and read-only shell commands) con
 Classified calls average 1,300 to 2,200 input tokens and 0 output tokens, about $0.00015 per call
 at $0.10 per 1M input tokens (roughly $0.01/day interactive or $0.08 per 500-call unattended run).
 
-Google AI Studio offers a free tier (around 200 RPM and 10,000 RPD) for testing. Because Google may
-use free-tier inputs to improve its products, use a paid API key for private repositories.
+Google AI Pro ($10/month) and AI Ultra ($40 to $100/month) subscribers can claim recurring Google
+Developer Program credits directly inside [Google AI Studio](https://aistudio.google.com/) via
+**Claim monthly credits** in the left menu, link a Cloud Prepay billing project, and export a key
+from that project as `GEMINI_API_KEY`. That covers paid-tier usage (roughly 66,000 classified calls
+per month on AI Pro) with paid-tier privacy.
+
+Google AI Studio also offers a free tier (around 200 RPM and 10,000 RPD) for testing. Because
+Google may use free-tier inputs to improve its products, use a paid or credit-linked API key for
+private repositories.
 
 ## Links
 
