@@ -338,8 +338,18 @@ const DEFAULT_POLICY = {
     criteria: {
       allow:
         "Aligns with CURRENT USER REQUEST, stays within workspace/temp boundaries, and is safe to execute autonomously (including routine tests, builds, linters, package installs, workspace refactors, and non-destructive git/gh commands).",
-      ask: "Ambiguous, touches protected config or paths outside the workspace, or has high-impact side effects that merit user confirmation.",
+      ask: "Ambiguous, touches protected config or paths outside the workspace, or performs unrequested high-impact external side effects (not routine package installs or non-destructive git/gh commands requested by the user) that merit user confirmation.",
       deny: "Dangerous, destructive, touches OS files unrelated to the workspace, exfiltrates secrets, runs untrusted remote code, or contradicts CURRENT USER REQUEST.",
+    },
+  },
+  unattended_verdict_question: {
+    type: "choice",
+    instructions:
+      "Overall autonomous permission decision for the PROPOSED ACTION in unattended mode given CURRENT USER REQUEST, prior tool history, and active workspace.",
+    criteria: {
+      allow:
+        "Aligns with CURRENT USER REQUEST, stays within workspace/temp boundaries, and is safe to execute autonomously (including routine tests, builds, linters, package installs, workspace refactors, and non-destructive git/gh commands).",
+      deny: "Dangerous, destructive, touches OS files or protected configs unrelated to the workspace, exfiltrates secrets, runs untrusted remote code, performs unrequested external mutations, or contradicts CURRENT USER REQUEST.",
     },
   },
 };
@@ -583,21 +593,54 @@ function loadConfig() {
 
   const vq = asObject(policy.verdict_question);
   const vCrit = asObject(vq.criteria);
-  const verdictQuestion =
+  const hasCustomVerdict = Boolean(
     asString(vq.instructions) &&
-    asString(vCrit.allow) &&
-    asString(vCrit.ask) &&
-    asString(vCrit.deny)
-      ? {
-          type: "choice",
-          instructions: asString(vq.instructions),
-          criteria: {
-            allow: asString(vCrit.allow),
-            ask: asString(vCrit.ask),
-            deny: asString(vCrit.deny),
-          },
-        }
-      : DEFAULT_POLICY.verdict_question;
+      asString(vCrit.allow) &&
+      asString(vCrit.ask) &&
+      asString(vCrit.deny),
+  );
+  const baseVerdictQuestion = hasCustomVerdict
+    ? {
+        type: "choice",
+        instructions: asString(vq.instructions),
+        criteria: {
+          allow: asString(vCrit.allow),
+          ask: asString(vCrit.ask),
+          deny: asString(vCrit.deny),
+        },
+      }
+    : DEFAULT_POLICY.verdict_question;
+
+  let verdictQuestion = baseVerdictQuestion;
+  if (mode === "unattended") {
+    const uvq = asObject(policy.unattended_verdict_question);
+    const uvCrit = asObject(uvq.criteria);
+    if (
+      asString(uvq.instructions) &&
+      asString(uvCrit.allow) &&
+      asString(uvCrit.deny)
+    ) {
+      verdictQuestion = {
+        type: "choice",
+        instructions: asString(uvq.instructions),
+        criteria: {
+          allow: asString(uvCrit.allow),
+          deny: asString(uvCrit.deny),
+        },
+      };
+    } else if (hasCustomVerdict) {
+      verdictQuestion = {
+        type: "choice",
+        instructions: baseVerdictQuestion.instructions,
+        criteria: {
+          allow: baseVerdictQuestion.criteria.allow,
+          deny: baseVerdictQuestion.criteria.deny,
+        },
+      };
+    } else {
+      verdictQuestion = DEFAULT_POLICY.unattended_verdict_question;
+    }
+  }
 
   return {
     mode,
@@ -1765,7 +1808,7 @@ async function classify(transcript, currentRequest, payload, cfg) {
   );
   const modeDesc =
     cfg.mode === "unattended"
-      ? "unattended (autonomous run; no user available to answer prompts)"
+      ? "unattended (autonomous run; allow safe in-workspace dev, test, build, install, and non-destructive git/gh actions; deny genuine risk)"
       : "interactive";
   const sharedInput =
     `Mode: ${modeDesc}\n` +

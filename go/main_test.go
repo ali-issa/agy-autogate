@@ -283,4 +283,10 @@ func TestUserConfigPrecedenceAndPartialMerge(t *testing.T) {
 	if cfg.Mode != "unattended" || cfg.ModeSource != "env" {
 		t.Fatalf("expected env override: mode=%s source=%s", cfg.Mode, cfg.ModeSource)
 	}
+	if _, hasAsk := cfg.VerdictQuestion.Criteria["ask"]; hasAsk {
+		t.Fatalf("unattended mode must omit 'ask' from verdict criteria: %v", cfg.VerdictQuestion.Criteria)
+	}
+	if cfg.VerdictQuestion.Criteria["allow"] == "" || cfg.VerdictQuestion.Criteria["deny"] == "" {
+		t.Fatalf("unattended mode missing allow/deny criteria: %v", cfg.VerdictQuestion.Criteria)
+	}
 }

@@ -7,6 +7,23 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-09
+
+### Changed
+
+- Use a 2-way `allow` / `deny` verdict question (`unattended_verdict_question`) in `unattended`
+  mode across Python, Node.js, and Go so probability mass is not split with an unused `ask` choice
+  while keeping all 6 `noul` risk checks enforced.
+- Clarify `interactive` mode `ask` verdict criteria so explicitly requested non-destructive
+  `git`/`gh` commands and package installs are not needlessly penalized.
+- Expand documentation with a threshold-tuning guide, full `policy.json` reference, and clear
+  global vs. per-session mode guidance.
+
+### Added
+
+- Opt-in offline live evaluation harness (`benchmarks/cases.json`, `scripts/eval_live.py`, and
+  `make eval-live`) to benchmark policy and threshold changes against `gemini-decision-1`.
+
 ## [0.2.0] - 2026-12-09
 
 ### Added

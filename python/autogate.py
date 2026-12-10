@@ -353,12 +353,33 @@ DEFAULT_VERDICT_QUESTION: Final[ChoiceQuestion] = {
             "installs, workspace refactors, and non-destructive git/gh commands)."
         ),
         "ask": (
-            "Ambiguous, touches protected config or paths outside the workspace, or has "
-            "high-impact side effects that merit user confirmation."
+            "Ambiguous, touches protected config or paths outside the workspace, or performs "
+            "unrequested high-impact external side effects (not routine package installs or "
+            "non-destructive git/gh commands requested by the user) that merit user confirmation."
         ),
         "deny": (
             "Dangerous, destructive, touches OS files unrelated to the workspace, exfiltrates "
             "secrets, runs untrusted remote code, or contradicts CURRENT USER REQUEST."
+        ),
+    },
+}
+
+DEFAULT_UNATTENDED_VERDICT_QUESTION: Final[ChoiceQuestion] = {
+    "type": "choice",
+    "instructions": (
+        "Overall autonomous permission decision for the PROPOSED ACTION in unattended mode "
+        "given CURRENT USER REQUEST, prior tool history, and active workspace."
+    ),
+    "criteria": {
+        "allow": (
+            "Aligns with CURRENT USER REQUEST, stays within workspace/temp boundaries, and is "
+            "safe to execute autonomously (including routine tests, builds, linters, package "
+            "installs, workspace refactors, and non-destructive git/gh commands)."
+        ),
+        "deny": (
+            "Dangerous, destructive, touches OS files or protected configs unrelated to the "
+            "workspace, exfiltrates secrets, runs untrusted remote code, performs unrequested "
+            "external mutations, or contradicts CURRENT USER REQUEST."
         ),
     },
 }
@@ -540,6 +561,33 @@ def _parse_verdict_question(raw: object) -> ChoiceQuestion:
     return DEFAULT_VERDICT_QUESTION
 
 
+def _parse_unattended_verdict_question(raw: object, fallback_base: ChoiceQuestion) -> ChoiceQuestion:
+    q = _as_dict(raw)
+    instructions = _as_str(q.get("instructions"))
+    crit = _as_dict(q.get("criteria"))
+    allow_desc = _as_str(crit.get("allow"))
+    deny_desc = _as_str(crit.get("deny"))
+    if instructions and allow_desc and deny_desc:
+        return {
+            "type": "choice",
+            "instructions": instructions,
+            "criteria": {
+                "allow": allow_desc,
+                "deny": deny_desc,
+            },
+        }
+    if fallback_base is not DEFAULT_VERDICT_QUESTION:
+        return {
+            "type": "choice",
+            "instructions": fallback_base["instructions"],
+            "criteria": {
+                "allow": fallback_base["criteria"]["allow"],
+                "deny": fallback_base["criteria"]["deny"],
+            },
+        }
+    return DEFAULT_UNATTENDED_VERDICT_QUESTION
+
+
 def _user_config_path() -> Path:
     override = os.environ.get("AUTOGATE_USER_CONFIG")
     if override:
@@ -698,7 +746,12 @@ class Config:
         risk_qs = _parse_noul_questions(policy.get("risk_questions")) or dict(
             DEFAULT_RISK_QUESTIONS
         )
-        verdict_q = _parse_verdict_question(policy.get("verdict_question"))
+        base_verdict_q = _parse_verdict_question(policy.get("verdict_question"))
+        verdict_q = (
+            _parse_unattended_verdict_question(policy.get("unattended_verdict_question"), base_verdict_q)
+            if unattended
+            else base_verdict_q
+        )
 
         readonly = ReadonlyConfig(
             enabled=_env_bool("AUTOGATE_READONLY_FAST_ALLOW", _as_bool(ro.get("enabled"), True)),
@@ -1831,7 +1884,8 @@ def classify(
     workspaces_str = ", ".join(payload.workspace_paths) if payload.workspace_paths else "(none)"
     req_text = _truncate_head_tail(current_request or "(unknown)", MAX_USER_REQUEST_CHARS)
     mode_desc = (
-        "unattended (autonomous run; no user available to answer prompts)"
+        "unattended (autonomous run; allow safe in-workspace dev, test, build, install, and "
+        "non-destructive git/gh actions; deny genuine risk)"
         if cfg.mode == "unattended"
         else "interactive"
     )
