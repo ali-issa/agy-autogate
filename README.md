@@ -35,7 +35,31 @@ with parallel risk scores and no generated text tokens.
 
 ## Modes
 
-Switch between `interactive` (default) and `unattended` either globally or per terminal session:
+AutoGate ships with two profiles tailored to whether a human is at the keyboard:
+
+- **`interactive` (default, at the keyboard)**: runs routine work autonomously and **pauses to ask
+  you** on ambiguous or irreversible actions, so you can explicitly approve exceptions when you
+  intend them.
+- **`unattended` (away from keyboard / overnight runs)**: **never prompts or stalls**. Safe dev
+  work runs with a 2-way `allow` / `deny` verdict (no `ask` pauses) and higher denial limits, while
+  irreversible or out-of-scope actions fail closed with `deny` so the agent adapts inside safe
+  boundaries instead of hanging forever waiting for input.
+
+Both modes share the same safe fast paths (auto-approving workspace edits, read-only commands,
+tests, builds, installs, non-destructive git/gh, temp file reads, and committed/agent-created
+deletions, while always denying `.env` access). Where they differ:
+
+| Behavior | `interactive` (at the keyboard) | `unattended` (zero prompts) |
+| --- | --- | --- |
+| Decisions API verdict | 3-way (`allow` / `ask` / `deny`, min confidence `0.85`) | 2-way (`allow` / `deny`, min confidence `0.80`, never prompts) |
+| Out-of-workspace reads (`.git/config`, `~/.ssh/*`) | Prompts via `settings.json` | Decisions API (`auto_approve` or `deny`, never stalls) |
+| Deleting uncommitted user files, wildcards, or external paths | Ask you to confirm | Deny (protects unsaved work with no human present) |
+| Protected control paths (`.git`, `.agents`, `.gemini`, `.vscode`, `.mcp.json`, shell rc) | Decisions API (usually asks) | Deny (blocks control-plane edits while unattended) |
+| Destructive git/gh (`push --force`, `reset --hard`, `clean`, `branch -D`, `gh repo delete`) | Decisions API (asks or denies) | Deny (blocks irreversible history loss while unattended) |
+| Borderline Decisions API verdicts | Ask (respects Always Allow) | Deny (agent adapts instead of stalling) |
+| Circuit breaker or hook/API errors | Force ask (3 consecutive / 20 total) | Deny (5 consecutive / 40 total) |
+
+Switch between modes either per terminal session or globally:
 
 1. **Per-session environment variable** (recommended when running interactive and unattended
    sessions side by side):
@@ -65,20 +89,6 @@ autogate --status
 Precedence: `AUTOGATE_MODE` > `AUTOGATE_POLICY` > `~/.gemini/config/autogate.json` > bundled
 defaults. AutoGate intentionally ignores repo-local config files so untrusted repositories cannot
 weaken your thresholds or guards.
-
-| Action | `interactive` (default) | `unattended` |
-| --- | --- | --- |
-| Workspace edits, read-only commands, tests, builds, installs, non-destructive git/gh | Auto-approve | Auto-approve |
-| Reading `.env` (including symlinks and case variants) | Deny | Deny |
-| Reading temp files (`$TMPDIR`, `/tmp`, symlink-resolved) | Auto-approve | Auto-approve |
-| Reading workspace files and Antigravity skill/plugin docs | Delegate to `settings.json` | Delegate to `settings.json` |
-| Reading other out-of-workspace or protected files (`.git/config`, `~/.ssh/*`) | Delegate to `settings.json` | Decisions API (`auto_approve` or `deny`) |
-| Deleting cleanly committed, agent-created, or temp files | Allowed | Allowed |
-| Deleting uncommitted user files, untracked files, wildcards, or external paths | Ask | Deny |
-| Protected control paths (`.git`, `.agents`, `.gemini`, `.vscode`, `.mcp.json`, shell rc) | Decisions API | Deny |
-| Destructive git/gh (`push --force`, `reset --hard`, `clean`, `branch -D`, `gh repo delete`) | Decisions API | Deny |
-| Borderline Decisions API verdicts | Ask (respects Always Allow) | Deny |
-| Circuit breaker or hook/API errors | Force ask (3 consecutive / 20 total) | Deny (5 consecutive / 40 total) |
 
 ## How it works
 
