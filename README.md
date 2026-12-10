@@ -8,6 +8,13 @@ risky shell commands. Routine file edits and read-only commands are decided loca
 with zero API calls. Everything else is evaluated by `gemini-decision-1` in a single forward pass
 with parallel risk scores and no generated text tokens.
 
+> **Early release:** AutoGate is in early development (`0.x`) and is provided as-is. Model-based
+> classification is probabilistic, and deterministic guards cannot anticipate every shell or
+> filesystem edge case. Test AutoGate thoroughly in a non-critical repository first, begin in
+> `interactive` mode, maintain clean version control history, and consider layering it with
+> Antigravity's OS terminal sandbox (`agentMode: "auto"`) before using it on important or
+> unattended work.
+
 ## Prerequisites
 
 1. Export `GEMINI_API_KEY` in your shell environment.

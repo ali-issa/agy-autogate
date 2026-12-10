@@ -6,6 +6,11 @@ Routine workspace edits and read-only commands are approved locally in milliseco
 commands and sensitive operations are classified in a single forward pass without generating text
 tokens.
 
+> **Early release:** AutoGate is in early development (`0.x`). Model-based permission decisions are
+> probabilistic and local guards cannot anticipate every edge case. Test AutoGate in a non-critical
+> repository first, start in `interactive` mode, keep clean version control backups, and use it
+> responsibly before relying on it for important or unattended work.
+
 ## Prerequisites
 
 1. Node.js 18+ and `GEMINI_API_KEY` exported in your shell environment.
