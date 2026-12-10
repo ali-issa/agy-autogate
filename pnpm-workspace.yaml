@@ -1,0 +1,19 @@
+# Supply-chain hardening settings for pnpm.
+# @ref https://pnpm.io/settings
+
+# Refuse versions published less than 24 hours ago.
+minimumReleaseAge: 1440
+
+# Refuse a version whose publisher verification is weaker than an earlier release.
+trustPolicy: no-downgrade
+trustPolicyIgnoreAfter: 129600
+trustPolicyExcludePrune: true
+
+# Transitive dependencies may not come from git or tarball URLs.
+blockExoticSubdeps: true
+
+# Every dependency with an install script requires an explicit ruling below.
+strictDepBuilds: true
+allowBuilds:
+  esbuild: false
+  lefthook: true

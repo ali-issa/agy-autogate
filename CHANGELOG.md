@@ -7,6 +7,43 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-10
+
+### Changed
+
+- **Mode-free smart autonomous policy**: removed `interactive` / `unattended` modes, profiles, and
+  `--set-mode`. AutoGate now runs autonomously by default with a 2-way `allow` / `deny` verdict,
+  hard-denies unrequested guarded or off-task actions so long runs never stall, and automatically
+  escalates explicitly user-requested guarded actions to `force_ask` using a parallel
+  `explicit_user_request` check in the same `gemini-decision-1` forward pass.
+- **Single strict TypeScript codebase**: consolidated the Go, Python, and hand-maintained `.mjs`
+  implementations into modular strict TypeScript (`src/`) bundled with `tsdown` into the single
+  zero-dependency Node 18+ plugin hook at `plugin/scripts/autogate.mjs`.
+- **Stricter quality toolchain**: adopted TypeScript 7 strict settings (`isolatedDeclarations`,
+  `exactOptionalPropertyTypes`, `noUncheckedIndexedAccess`, `erasableSyntaxOnly`), type-aware
+  `oxlint --deny-warnings` (`oxlint-tsgolint`), `oxfmt`, `knip`, `lefthook`, supply-chain-hardened
+  `pnpm` settings, and Vitest v8 coverage thresholds (`>= 90%`).
+- Clarified `destructive` risk criteria so test and benchmark scripts containing destructive command
+  strings as literal test data are not falsely blocked.
+
+### Added
+
+- Explicit-request confirmation (`force_ask`) for direct, non-symlink `.env` edits/reads, protected
+  control paths, out-of-workspace writes, destructive `git`/`gh` commands, uncommitted file
+  deletions, and external publish/deploy commands when explicitly instructed by `CURRENT USER REQUEST`
+  without prompt injection, RCE, or shell secret exfiltration.
+- Expanded 38-case live Decisions API benchmark suite (`benchmarks/cases.json` and
+  `benchmarks/eval-live.ts`, 38/38 passing).
+- Node 18, 20, and 24 zero-dependency bundle smoke matrix in CI across Linux and macOS.
+
+### Security
+
+- Guarded actions always fail closed to `deny` (never `force_ask`) if the Decisions API is
+  unavailable, so API outages can never weaken deterministic guards.
+- Direct symlinks and suspicious path tricks targeting `.env` remain unconditionally hard-denied
+  with zero API calls, and `~/.gemini/config/autogate.json` remains unconditionally hard-denied even
+  if explicitly requested.
+
 ## [0.2.3] - 2026-12-09
 
 ### Added

@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   quality:
-    name: Format, lint, types, bundle sync
+    name: Format, lint, types, deps, coverage
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -26,45 +26,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go/go.mod
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '24'
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.13'
-      - run: make check-sync
-      - run: make check-format
-      - run: cd go && go vet ./...
-      - run: make check-node
-      - run: make check-python
-      - name: Strict Python typecheck (pyright)
-        run: npx --yes pyright@1.1.414
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run check
+      - run: pnpm run test:coverage
       - name: Smoke-pack plugin archive
-        run: python3 scripts/package_plugin.py --out "$RUNNER_TEMP/autogate-plugin.zip"
+        run: node scripts/package-plugin.ts --output "$RUNNER_TEMP/autogate-plugin.zip"
 
-  go-test:
-    name: Go race tests (Go ${{ matrix.go }})
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        go: ['1.22', 'stable']
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: ${{ matrix.go }}
-      - run: cd go && go test -v -race ./...
-
-  conformance:
-    name: Conformance (${{ matrix.label }})
+  bundle-smoke:
+    name: Bundle runtime smoke (${{ matrix.label }})
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read
@@ -72,35 +46,39 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - label: floors-linux (Go 1.22, Node 18, Python 3.10)
+          - label: node-18-linux
             os: ubuntu-latest
-            go: '1.22'
             node: '18'
-            python: '3.10'
-          - label: latest-linux (Go stable, Node 24, Python 3.13)
+          - label: node-20-linux
             os: ubuntu-latest
-            go: stable
+            node: '20'
+          - label: node-24-linux
+            os: ubuntu-latest
             node: '24'
-            python: '3.13'
-          - label: latest-macos (Go stable, Node 24, Python 3.13)
+          - label: node-24-macos
             os: macos-latest
-            go: stable
             node: '24'
-            python: '3.13'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: ${{ matrix.go }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ matrix.node }}
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: ${{ matrix.python }}
-      - run: make test-conformance
+      - name: Verify zero-dependency bundle runs cleanly
+        run: |
+          node plugin/scripts/autogate.mjs --status
+          status_out="$(node plugin/scripts/autogate.mjs --status)"
+          echo "$status_out" | grep -q '"model": "gemini-decision-1"'
+
+          ro_out="$(printf '{"toolCall":{"name":"run_command","args":{"CommandLine":"git status"}},"workspacePaths":["%s"],"cwd":"%s","conversationId":"smoke-ro"}' "$PWD" "$PWD" | node plugin/scripts/autogate.mjs)"
+          test "$ro_out" = '{"decision":"auto_approve"}'
+
+          env_out="$(printf '{"toolCall":{"name":"read_file","args":{"Path":"%s/.env"}},"workspacePaths":["%s"],"cwd":"%s","conversationId":"smoke-env"}' "$PWD" "$PWD" "$PWD" | node plugin/scripts/autogate.mjs)"
+          test "$env_out" = '{"decision":"deny","reason":"blocked sensitive file"}'
+
+          err_out="$(printf 'not-json' | node plugin/scripts/autogate.mjs)"
+          echo "$err_out" | grep -q '"decision":"force_ask"'
 
   gitleaks:
     name: Secret scan (gitleaks)
@@ -133,8 +111,7 @@ jobs:
     if: always()
     needs:
       - quality
-      - go-test
-      - conformance
+      - bundle-smoke
       - gitleaks
     runs-on: ubuntu-latest
     permissions: {}
