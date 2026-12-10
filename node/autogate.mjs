@@ -474,9 +474,6 @@ function parseExplicitMode(val) {
 
 function readJsonObject(filePath) {
   try {
-    if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
-      return null;
-    }
     const parsed = JSON.parse(fs.readFileSync(filePath, "utf8"));
     return isPlainObject(parsed) ? parsed : null;
   } catch {
@@ -486,17 +483,17 @@ function readJsonObject(filePath) {
 
 function loadPolicyLayers() {
   const userPath = userConfigPath();
-  let userExists = false;
-  try {
-    userExists = fs.existsSync(userPath) && fs.statSync(userPath).isFile();
-  } catch {
-    userExists = false;
-  }
 
   if (process.env.AUTOGATE_POLICY) {
     const loaded = readJsonObject(expandHome(process.env.AUTOGATE_POLICY)) ?? {};
     const modeSource =
       parseExplicitMode(loaded.mode) !== null ? "policy" : "default";
+    let userExists = false;
+    try {
+      userExists = fs.statSync(userPath).isFile();
+    } catch {
+      userExists = false;
+    }
     return { policy: loaded, modeSource, userPath, userExists };
   }
 
@@ -515,12 +512,26 @@ function loadPolicyLayers() {
     }
   }
 
-  const userDict = userExists ? readJsonObject(userPath) : null;
-  if (userDict !== null) {
-    const merged = deepMergeObjects(bundled, userDict);
-    const modeSource =
-      parseExplicitMode(userDict.mode) !== null ? "user_config" : "default";
-    return { policy: merged, modeSource, userPath, userExists };
+  let userRaw = null;
+  let userExists = false;
+  try {
+    userRaw = fs.readFileSync(userPath, "utf8");
+    userExists = true;
+  } catch {
+    userExists = false;
+  }
+  if (userRaw !== null) {
+    try {
+      const parsed = JSON.parse(userRaw);
+      if (isPlainObject(parsed)) {
+        const merged = deepMergeObjects(bundled, parsed);
+        const modeSource =
+          parseExplicitMode(parsed.mode) !== null ? "user_config" : "default";
+        return { policy: merged, modeSource, userPath, userExists };
+      }
+    } catch {
+      // Malformed user config falls back to bundled defaults during hook runs.
+    }
   }
 
   return { policy: bundled, modeSource: "default", userPath, userExists };
@@ -2023,10 +2034,20 @@ function envOverrideWarning() {
 function writeUserMode(targetMode) {
   const targetPath = userConfigPath();
   let existing = {};
-  if (fs.existsSync(targetPath)) {
+  let rawText = null;
+  try {
+    rawText = fs.readFileSync(targetPath, "utf8");
+  } catch (err) {
+    if (!err || err.code !== "ENOENT") {
+      const msg = err instanceof Error ? err.message : String(err);
+      process.stderr.write(`error: failed to read ${targetPath}: ${msg}\n`);
+      return 1;
+    }
+  }
+  if (rawText !== null) {
     let raw;
     try {
-      raw = JSON.parse(fs.readFileSync(targetPath, "utf8"));
+      raw = JSON.parse(rawText);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       process.stderr.write(`error: failed to read ${targetPath}: ${msg}\n`);

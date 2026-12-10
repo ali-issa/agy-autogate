@@ -405,7 +405,6 @@ func loadPolicy() (policyFile, string, string, bool) {
 	_ = json.Unmarshal(embeddedPolicy, &p)
 
 	userPath := userConfigPath()
-	userExists := fileExists(userPath)
 
 	if override := os.Getenv("AUTOGATE_POLICY"); override != "" {
 		modeSource := "default"
@@ -418,12 +417,12 @@ func loadPolicy() (policyFile, string, string, bool) {
 				mergePolicy(&p, custom)
 			}
 		}
-		return p, modeSource, userPath, userExists
+		return p, modeSource, userPath, fileExists(userPath)
 	}
 
-	if userExists {
-		modeSource := "default"
+	if userPath != "" {
 		if raw, err := os.ReadFile(userPath); err == nil {
+			modeSource := "default"
 			var userPolicy policyFile
 			if json.Unmarshal(raw, &userPolicy) == nil {
 				if _, ok := parseExplicitMode(userPolicy.Mode); ok {
@@ -431,11 +430,11 @@ func loadPolicy() (policyFile, string, string, bool) {
 				}
 				mergePolicy(&p, userPolicy)
 			}
+			return p, modeSource, userPath, true
 		}
-		return p, modeSource, userPath, userExists
 	}
 
-	return p, "default", userPath, userExists
+	return p, "default", userPath, false
 }
 
 func mergeProfile(dst *policyProfile, src policyProfile) {

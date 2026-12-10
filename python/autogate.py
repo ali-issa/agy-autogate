@@ -565,8 +565,6 @@ def _deep_merge_dicts(
 
 
 def _read_json_dict(path: Path) -> dict[str, object] | None:
-    if not path.is_file():
-        return None
     try:
         raw: object = json.loads(path.read_text(encoding="utf-8"))
         if _is_obj_dict(raw):
@@ -588,12 +586,11 @@ def _parse_explicit_mode(val: object) -> Mode | None:
 
 def _load_policy_layers() -> tuple[dict[str, object], str, Path, bool]:
     user_path = _user_config_path()
-    user_exists = user_path.is_file()
     env_policy = os.environ.get("AUTOGATE_POLICY")
     if env_policy:
         loaded = _read_json_dict(Path(os.path.expanduser(env_policy))) or {}
         mode_source = "policy" if _parse_explicit_mode(loaded.get("mode")) is not None else "default"
-        return loaded, mode_source, user_path, user_exists
+        return loaded, mode_source, user_path, user_path.is_file()
 
     script_dir = Path(__file__).resolve().parent
     bundled: dict[str, object] = {}
@@ -608,13 +605,26 @@ def _load_policy_layers() -> tuple[dict[str, object], str, Path, bool]:
             bundled = found
             break
 
-    user_dict = _read_json_dict(user_path) if user_exists else None
-    if user_dict is not None:
-        merged = _deep_merge_dicts(bundled, user_dict)
-        mode_source = (
-            "user_config" if _parse_explicit_mode(user_dict.get("mode")) is not None else "default"
-        )
-        return merged, mode_source, user_path, user_exists
+    try:
+        raw_user_text = user_path.read_text(encoding="utf-8")
+        user_exists = True
+    except OSError:
+        raw_user_text = None
+        user_exists = False
+
+    if raw_user_text is not None:
+        try:
+            raw_user: object = json.loads(raw_user_text)
+            if _is_obj_dict(raw_user):
+                user_dict = {str(k): v for k, v in raw_user.items()}
+                merged = _deep_merge_dicts(bundled, user_dict)
+                mode_source = (
+                    "user_config" if _parse_explicit_mode(user_dict.get("mode")) is not None else "default"
+                )
+                return merged, mode_source, user_path, user_exists
+        except ValueError:
+            # Malformed user config falls back to bundled defaults during hook runs.
+            pass
 
     return bundled, "default", user_path, user_exists
 
@@ -1986,10 +1996,19 @@ def _env_override_warning() -> str | None:
 def _write_user_mode(target_mode: Mode) -> int:
     user_path = _user_config_path()
     existing: dict[str, object] = {}
-    if user_path.exists():
+    raw_text: str | None = None
+    try:
+        raw_text = user_path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        raw_text = None
+    except OSError as exc:
+        sys.stderr.write(f"error: failed to read {user_path}: {exc}\n")
+        return 1
+
+    if raw_text is not None:
         try:
-            raw: object = json.loads(user_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as exc:
+            raw: object = json.loads(raw_text)
+        except ValueError as exc:
             sys.stderr.write(f"error: failed to read {user_path}: {exc}\n")
             return 1
         if not _is_obj_dict(raw):
@@ -2012,6 +2031,7 @@ def _write_user_mode(target_mode: Mode) -> int:
             try:
                 os.unlink(tmp_name)
             except OSError:
+                # Best-effort cleanup of temp file after a write or rename error.
                 pass
             raise
     except OSError as exc:
