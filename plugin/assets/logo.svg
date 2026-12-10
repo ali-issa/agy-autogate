@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Minimal abstract organic shield">
+  <title>Minimal Abstract Organic Shield</title>
+  <defs>
+    <clipPath id="shield-clip">
+      <path d="M 256 56
+               C 272 56, 348 94, 396 108
+               C 412 113, 420 128, 420 152
+               C 420 272, 374 376, 276 444
+               C 262 454, 250 454, 236 444
+               C 138 376, 92 272, 92 152
+               C 92 128, 100 113, 116 108
+               C 164 94, 240 56, 256 56 Z" />
+    </clipPath>
+
+    <radialGradient id="green-glow" cx="0.18" cy="0.34" r="0.50">
+      <stop offset="0%" stop-color="#38B454" stop-opacity="0.95" />
+      <stop offset="50%" stop-color="#4EC255" stop-opacity="0.55" />
+      <stop offset="100%" stop-color="#38B454" stop-opacity="0" />
+    </radialGradient>
+
+    <radialGradient id="yellow-glow" cx="0.36" cy="0.12" r="0.42">
+      <stop offset="0%" stop-color="#FBBC04" stop-opacity="1" />
+      <stop offset="52%" stop-color="#F6C31A" stop-opacity="0.60" />
+      <stop offset="100%" stop-color="#FBBC04" stop-opacity="0" />
+    </radialGradient>
+
+    <radialGradient id="red-glow" cx="0.78" cy="0.24" r="0.52">
+      <stop offset="0%" stop-color="#EA4335" stop-opacity="1" />
+      <stop offset="48%" stop-color="#F25C2A" stop-opacity="0.72" />
+      <stop offset="100%" stop-color="#EA4335" stop-opacity="0" />
+    </radialGradient>
+
+    <radialGradient id="orange-glow" cx="0.55" cy="0.08" r="0.35">
+      <stop offset="0%" stop-color="#FA7B17" stop-opacity="0.95" />
+      <stop offset="55%" stop-color="#F98C1F" stop-opacity="0.45" />
+      <stop offset="100%" stop-color="#FA7B17" stop-opacity="0" />
+    </radialGradient>
+
+    <radialGradient id="blue-core" cx="0.50" cy="0.66" r="0.48">
+      <stop offset="0%" stop-color="#2B82FF" stop-opacity="0.88" />
+      <stop offset="60%" stop-color="#2B82FF" stop-opacity="0.35" />
+      <stop offset="100%" stop-color="#2B82FF" stop-opacity="0" />
+    </radialGradient>
+  </defs>
+
+  <g clip-path="url(#shield-clip)">
+    <rect x="92" y="56" width="328" height="400" fill="#2B7FFF" />
+    <rect x="92" y="56" width="328" height="400" fill="url(#green-glow)" />
+    <rect x="92" y="56" width="328" height="400" fill="url(#yellow-glow)" />
+    <rect x="92" y="56" width="328" height="400" fill="url(#red-glow)" />
+    <rect x="92" y="56" width="328" height="400" fill="url(#orange-glow)" />
+    <rect x="92" y="56" width="328" height="400" fill="url(#blue-core)" />
+  </g>
+</svg>

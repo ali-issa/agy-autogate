@@ -1,0 +1,16 @@
+{
+  "autogate": {
+    "PreToolUse": [
+      {
+        "matcher": "read_file|write_file|edit_file|run_command|call_mcp_tool|mcp_.*|browser_.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./scripts/autogate.mjs",
+            "timeout": 20
+          }
+        ]
+      }
+    ]
+  }
+}

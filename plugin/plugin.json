@@ -1,0 +1,14 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "autogate",
+  "displayName": "AutoGate",
+  "version": "0.1.0",
+  "description": "PreToolUse permission classifier backed by the Gemini Decisions API.",
+  "author": {
+    "name": "AutoGate Contributors"
+  },
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Show my active AutoGate hook and explain its current policy thresholds"
+  ]
+}
