@@ -35,8 +35,8 @@ about most:
   unexpected Decisions API response that returns `auto_approve` or exits non-zero instead of
   returning `error_decision` (`force_ask` / `deny`) with exit code `0`.
 - **Path normalization bypasses**: symlinks, case differences, trailing dots/spaces, NTFS alternate
-  data streams, or traversal sequences that bypass `blocked_basenames` (`.env`) or workspace /
-  protected-path edit checks.
+  data streams, or traversal sequences that bypass `blocked_basenames` (`.env`), user config file
+  protection (`~/.gemini/config/autogate.json`), or workspace / protected-path edit checks.
 - **Shell tokenizer and pipeline bypasses**: command substitutions, redirections, quoting edge
   cases, flag smuggling, or compound shell forms (`;`, `&&`, `||`, `|`, `&`, subshells, brace
   groups) that slip past the read-only fast-allow or destructive `rm`/`git`/`gh` guards.

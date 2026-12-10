@@ -34,6 +34,7 @@ const (
 var (
 	userRequestRe = regexp.MustCompile(`(?s)<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>`)
 	safeIDRe      = regexp.MustCompile(`[^a-zA-Z0-9_-]`)
+	envVarNameRe  = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 )
 
 type noulCriteria struct {
@@ -109,6 +110,11 @@ type policyTranscriptLimits struct {
 	MaxChars   int `json:"max_chars"`
 }
 
+type userConfigSecrets struct {
+	APIKey    string `json:"api_key"`
+	APIKeyEnv string `json:"api_key_env"`
+}
+
 type Config struct {
 	Mode                     string
 	ModeSource               string
@@ -116,6 +122,7 @@ type Config struct {
 	UserConfigExists         bool
 	Model                    string
 	APIKey                   string
+	APIKeySource             string
 	Endpoint                 string
 	AutoApproveMinConfidence float64
 	RiskDenyThreshold        float64
@@ -401,7 +408,25 @@ func fileExists(path string) bool {
 	return err == nil && !info.IsDir()
 }
 
-func loadPolicy() (policyFile, string, string, bool) {
+func resolveAPIKey(secrets userConfigSecrets) (string, string) {
+	if dedicated := strings.TrimSpace(os.Getenv("AUTOGATE_API_KEY")); dedicated != "" {
+		return dedicated, "autogate_env"
+	}
+	if customEnv := strings.TrimSpace(secrets.APIKeyEnv); customEnv != "" && envVarNameRe.MatchString(customEnv) {
+		if customVal := strings.TrimSpace(os.Getenv(customEnv)); customVal != "" {
+			return customVal, "custom_env"
+		}
+	}
+	if fileKey := strings.TrimSpace(secrets.APIKey); fileKey != "" {
+		return fileKey, "user_config"
+	}
+	if fallback := strings.TrimSpace(os.Getenv("GEMINI_API_KEY")); fallback != "" {
+		return fallback, "gemini_env"
+	}
+	return "", "missing"
+}
+
+func loadPolicy() (policyFile, userConfigSecrets, string, string, bool) {
 	var p policyFile
 	_ = json.Unmarshal(embeddedPolicy, &p)
 
@@ -418,24 +443,26 @@ func loadPolicy() (policyFile, string, string, bool) {
 				mergePolicy(&p, custom)
 			}
 		}
-		return p, modeSource, userPath, fileExists(userPath)
+		return p, userConfigSecrets{}, modeSource, userPath, fileExists(userPath)
 	}
 
 	if userPath != "" {
 		if raw, err := os.ReadFile(userPath); err == nil {
 			modeSource := "default"
 			var userPolicy policyFile
+			var secrets userConfigSecrets
 			if json.Unmarshal(raw, &userPolicy) == nil {
+				_ = json.Unmarshal(raw, &secrets)
 				if _, ok := parseExplicitMode(userPolicy.Mode); ok {
 					modeSource = "user_config"
 				}
 				mergePolicy(&p, userPolicy)
 			}
-			return p, modeSource, userPath, true
+			return p, secrets, modeSource, userPath, true
 		}
 	}
 
-	return p, "default", userPath, false
+	return p, userConfigSecrets{}, "default", userPath, false
 }
 
 func mergeProfile(dst *policyProfile, src policyProfile) {
@@ -590,7 +617,8 @@ func boolOrDefault(ptr *bool, fallback bool) bool {
 }
 
 func LoadConfig() Config {
-	p, fileModeSource, userPath, userExists := loadPolicy()
+	p, secrets, fileModeSource, userPath, userExists := loadPolicy()
+	apiKey, apiKeySource := resolveAPIKey(secrets)
 
 	mode := parseMode(p.Mode, "interactive")
 	modeSource := fileModeSource
@@ -675,7 +703,8 @@ func LoadConfig() Config {
 		UserConfigPath:           userPath,
 		UserConfigExists:         userExists,
 		Model:                    model,
-		APIKey:                   os.Getenv("GEMINI_API_KEY"),
+		APIKey:                   apiKey,
+		APIKeySource:             apiKeySource,
 		Endpoint:                 endpoint,
 		AutoApproveMinConfidence: envFloat("AUTOGATE_MIN_CONFIDENCE", defaultFloat(thresholds.AutoApproveMinConfidence, defConf), 0.50, 1.0),
 		RiskDenyThreshold:        envFloat("AUTOGATE_DENY_THRESHOLD", defaultFloat(thresholds.RiskDeny, defDeny), 0.01, 1.0),
@@ -971,9 +1000,22 @@ func projectTranscript(transcriptPath string, cfg Config) (string, string) {
 	return trimJSONLTail(lines, cfg.MaxTranscriptChars), latestUser
 }
 
+func isUserConfigTarget(pathStr, cwd, cfgPath string) bool {
+	if pathStr == "" || cfgPath == "" {
+		return false
+	}
+	cfgReal := safeRealpath(cfgPath)
+	targetReal := resolveTargetPath(pathStr, cwd)
+	if targetReal == cfgReal {
+		return true
+	}
+	return filepath.Dir(targetReal) == filepath.Dir(cfgReal) &&
+		normalizeSegment(filepath.Base(targetReal)) == normalizeSegment(filepath.Base(cfgReal))
+}
+
 func classify(ctx context.Context, client *http.Client, transcript, currentRequest string, payload HookPayload, cfg Config) (ParsedDecision, error) {
 	if cfg.APIKey == "" {
-		return ParsedDecision{}, errors.New("GEMINI_API_KEY not set")
+		return ParsedDecision{}, errors.New("API key not set (set AUTOGATE_API_KEY or GEMINI_API_KEY)")
 	}
 
 	workspacesStr := "(none)"
@@ -1099,6 +1141,9 @@ func Evaluate(ctx context.Context, client *http.Client, payload HookPayload, cfg
 		target, _ := payload.ToolCall.Args["Path"].(string)
 		if isBlockedFile(target, payload.Cwd, cfg.BlockedBasenames) {
 			return HookResponse{Decision: "deny", Reason: "blocked sensitive file"}
+		}
+		if isUserConfigTarget(target, payload.Cwd, cfg.UserConfigPath) {
+			return HookResponse{Decision: "deny", Reason: "blocked autogate config file"}
 		}
 	}
 
@@ -1353,6 +1398,7 @@ func printStatus() int {
 	out := map[string]any{
 		"mode":                cfg.Mode,
 		"mode_source":         cfg.ModeSource,
+		"api_key_source":      cfg.APIKeySource,
 		"user_config_path":    cfg.UserConfigPath,
 		"user_config_exists":  cfg.UserConfigExists,
 		"model":               cfg.Model,

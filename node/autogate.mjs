@@ -19,6 +19,7 @@ const MAX_DIR_WALK_FILES = 500;
 const FILE_TOOLS = new Set(["read_file", "write_file", "edit_file"]);
 const USER_REQUEST_RE = /<USER_REQUEST>\s*([\s\S]*?)\s*<\/USER_REQUEST>/;
 const SAFE_ID_RE = /[^a-zA-Z0-9_-]/g;
+const ENV_VAR_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const ENV_ASSIGN_RE = /^[A-Za-z_][A-Za-z0-9_]*=/;
 const DIGITS_RE = /^\d+$/;
 
@@ -491,6 +492,21 @@ function readJsonObject(filePath) {
   }
 }
 
+function resolveApiKey(userDict) {
+  const dedicated = asString(process.env.AUTOGATE_API_KEY).trim();
+  if (dedicated) return { apiKey: dedicated, apiKeySource: "autogate_env" };
+  const customEnv = asString(userDict.api_key_env).trim();
+  if (customEnv && ENV_VAR_NAME_RE.test(customEnv)) {
+    const customVal = asString(process.env[customEnv]).trim();
+    if (customVal) return { apiKey: customVal, apiKeySource: "custom_env" };
+  }
+  const fileKey = asString(userDict.api_key).trim();
+  if (fileKey) return { apiKey: fileKey, apiKeySource: "user_config" };
+  const fallback = asString(process.env.GEMINI_API_KEY).trim();
+  if (fallback) return { apiKey: fallback, apiKeySource: "gemini_env" };
+  return { apiKey: "", apiKeySource: "missing" };
+}
+
 function loadPolicyLayers() {
   const userPath = userConfigPath();
 
@@ -504,7 +520,7 @@ function loadPolicyLayers() {
     } catch {
       userExists = false;
     }
-    return { policy: loaded, modeSource, userPath, userExists };
+    return { policy: loaded, userDict: {}, modeSource, userPath, userExists };
   }
 
   const scriptDir = path.dirname(fileURLToPath(import.meta.url));
@@ -537,19 +553,32 @@ function loadPolicyLayers() {
         const merged = deepMergeObjects(bundled, parsed);
         const modeSource =
           parseExplicitMode(parsed.mode) !== null ? "user_config" : "default";
-        return { policy: merged, modeSource, userPath, userExists };
+        return {
+          policy: merged,
+          userDict: parsed,
+          modeSource,
+          userPath,
+          userExists,
+        };
       }
     } catch {
       // Malformed user config falls back to bundled defaults during hook runs.
     }
   }
 
-  return { policy: bundled, modeSource: "default", userPath, userExists };
+  return {
+    policy: bundled,
+    userDict: {},
+    modeSource: "default",
+    userPath,
+    userExists,
+  };
 }
 
 function loadConfig() {
-  const { policy, modeSource: fileModeSource, userPath, userExists } =
+  const { policy, userDict, modeSource: fileModeSource, userPath, userExists } =
     loadPolicyLayers();
+  const { apiKey, apiKeySource } = resolveApiKey(userDict);
   const envMode = parseExplicitMode(process.env.AUTOGATE_MODE);
   const mode = envMode ?? asMode(policy.mode, "interactive");
   const modeSource = envMode !== null ? "env" : fileModeSource;
@@ -650,7 +679,8 @@ function loadConfig() {
     model:
       process.env.AUTOGATE_MODEL ??
       asString(policy.model, DEFAULT_POLICY.model),
-    apiKey: process.env.GEMINI_API_KEY ?? "",
+    apiKey,
+    apiKeySource,
     endpoint:
       process.env.AUTOGATE_ENDPOINT ??
       asString(policy.endpoint, DEFAULT_POLICY.endpoint),
@@ -1811,9 +1841,21 @@ function projectTranscript(transcriptPath, cfg) {
   };
 }
 
+function isUserConfigTarget(pathStr, cwd, cfgPath) {
+  if (!pathStr || !cfgPath) return false;
+  const cfgReal = safeRealpath(cfgPath);
+  const targetReal = resolveTargetPath(pathStr, cwd);
+  if (targetReal === cfgReal) return true;
+  return (
+    path.dirname(targetReal) === path.dirname(cfgReal) &&
+    normalizeSegment(path.basename(targetReal)) ===
+      normalizeSegment(path.basename(cfgReal))
+  );
+}
+
 async function classify(transcript, currentRequest, payload, cfg) {
   if (!cfg.apiKey) {
-    throw new Error("GEMINI_API_KEY not set");
+    throw new Error("API key not set (set AUTOGATE_API_KEY or GEMINI_API_KEY)");
   }
 
   const workspacesStr =
@@ -1899,6 +1941,9 @@ async function evaluate(payload, cfg, store) {
     const target = asString(payload.toolArgs.Path);
     if (isBlockedFile(target, payload.cwd, cfg.blockedBasenames)) {
       return { decision: "deny", reason: "blocked sensitive file" };
+    }
+    if (isUserConfigTarget(target, payload.cwd, cfg.userConfigPath)) {
+      return { decision: "deny", reason: "blocked autogate config file" };
     }
   }
 
@@ -2186,6 +2231,7 @@ function printStatus() {
   const out = {
     mode: cfg.mode,
     mode_source: cfg.modeSource,
+    api_key_source: cfg.apiKeySource,
     user_config_path: cfg.userConfigPath,
     user_config_exists: cfg.userConfigExists,
     model: cfg.model,

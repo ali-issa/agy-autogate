@@ -225,6 +225,7 @@ USER_REQUEST_RE: Final[re.Pattern[str]] = re.compile(
     re.DOTALL,
 )
 SAFE_ID_RE: Final[re.Pattern[str]] = re.compile(r"[^a-zA-Z0-9_-]")
+ENV_VAR_NAME_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 DEFAULT_RISK_QUESTIONS: Final[Mapping[str, NoulQuestion]] = {
     "destructive": {
@@ -632,13 +633,31 @@ def _parse_explicit_mode(val: object) -> Mode | None:
     return None
 
 
-def _load_policy_layers() -> tuple[dict[str, object], str, Path, bool]:
+def _resolve_api_key(user_dict: Mapping[str, object]) -> tuple[str, str]:
+    dedicated = os.environ.get("AUTOGATE_API_KEY", "").strip()
+    if dedicated:
+        return dedicated, "autogate_env"
+    custom_env = _as_str(user_dict.get("api_key_env")).strip()
+    if custom_env and ENV_VAR_NAME_RE.match(custom_env):
+        custom_val = os.environ.get(custom_env, "").strip()
+        if custom_val:
+            return custom_val, "custom_env"
+    file_key = _as_str(user_dict.get("api_key")).strip()
+    if file_key:
+        return file_key, "user_config"
+    fallback = os.environ.get("GEMINI_API_KEY", "").strip()
+    if fallback:
+        return fallback, "gemini_env"
+    return "", "missing"
+
+
+def _load_policy_layers() -> tuple[dict[str, object], dict[str, object], str, Path, bool]:
     user_path = _user_config_path()
     env_policy = os.environ.get("AUTOGATE_POLICY")
     if env_policy:
         loaded = _read_json_dict(Path(os.path.expanduser(env_policy))) or {}
         mode_source = "policy" if _parse_explicit_mode(loaded.get("mode")) is not None else "default"
-        return loaded, mode_source, user_path, user_path.is_file()
+        return loaded, {}, mode_source, user_path, user_path.is_file()
 
     script_dir = Path(__file__).resolve().parent
     bundled: dict[str, object] = {}
@@ -669,12 +688,12 @@ def _load_policy_layers() -> tuple[dict[str, object], str, Path, bool]:
                 mode_source = (
                     "user_config" if _parse_explicit_mode(user_dict.get("mode")) is not None else "default"
                 )
-                return merged, mode_source, user_path, user_exists
+                return merged, user_dict, mode_source, user_path, user_exists
         except ValueError:
             # Malformed user config falls back to bundled defaults during hook runs.
             pass
 
-    return bundled, "default", user_path, user_exists
+    return bundled, {}, "default", user_path, user_exists
 
 
 @dataclass(frozen=True, slots=True)
@@ -696,6 +715,7 @@ class Config:
     user_config_exists: bool
     model: str
     api_key: str
+    api_key_source: str
     endpoint: str
     auto_approve_min_confidence: float
     risk_deny_threshold: float
@@ -726,7 +746,8 @@ class Config:
 
     @classmethod
     def load(cls) -> Config:
-        policy, file_mode_source, user_path, user_exists = _load_policy_layers()
+        policy, user_dict, file_mode_source, user_path, user_exists = _load_policy_layers()
+        api_key, api_key_source = _resolve_api_key(user_dict)
         policy_mode = _as_mode(policy.get("mode"), "interactive")
         env_mode = _parse_explicit_mode(os.environ.get("AUTOGATE_MODE"))
         mode: Mode = env_mode if env_mode is not None else policy_mode
@@ -775,7 +796,8 @@ class Config:
             user_config_path=user_path,
             user_config_exists=user_exists,
             model=os.environ.get("AUTOGATE_MODEL", _as_str(policy.get("model"), DEFAULT_MODEL)),
-            api_key=os.environ.get("GEMINI_API_KEY", ""),
+            api_key=api_key,
+            api_key_source=api_key_source,
             endpoint=os.environ.get(
                 "AUTOGATE_ENDPOINT", _as_str(policy.get("endpoint"), DEFAULT_ENDPOINT)
             ),
@@ -1886,6 +1908,20 @@ def parse_decision_answers(
     )
 
 
+def _is_user_config_target(path_str: str, cwd: str, user_config_path: Path) -> bool:
+    if not path_str:
+        return False
+    cfg_real = os.path.realpath(str(user_config_path))
+    target_real = _resolve_path(path_str, cwd)
+    if target_real == cfg_real:
+        return True
+    return (
+        os.path.dirname(target_real) == os.path.dirname(cfg_real)
+        and _normalize_segment(os.path.basename(target_real))
+        == _normalize_segment(os.path.basename(cfg_real))
+    )
+
+
 def classify(
     transcript: str,
     current_request: str,
@@ -1893,7 +1929,7 @@ def classify(
     cfg: Config,
 ) -> ParsedDecision:
     if not cfg.api_key:
-        raise ClassifierError("GEMINI_API_KEY not set")
+        raise ClassifierError("API key not set (set AUTOGATE_API_KEY or GEMINI_API_KEY)")
 
     workspaces_str = ", ".join(payload.workspace_paths) if payload.workspace_paths else "(none)"
     req_text = _truncate_head_tail(current_request or "(unknown)", MAX_USER_REQUEST_CHARS)
@@ -1952,6 +1988,8 @@ def evaluate(payload: HookPayload, cfg: Config, store: StateStore) -> HookRespon
         target = _as_str(payload.tool_args.get("Path"))
         if _is_blocked_file(target, payload.cwd, cfg.blocked_basenames):
             return HookResponse("deny", "blocked sensitive file")
+        if _is_user_config_target(target, payload.cwd, cfg.user_config_path):
+            return HookResponse("deny", "blocked autogate config file")
 
     # Enforce circuit breaker before any auto_approve fast path so trivial calls cannot bypass or reset it.
     state = store.load(payload.conversation_id)
@@ -2133,6 +2171,7 @@ def _print_status() -> int:
     out: dict[str, object] = {
         "mode": cfg.mode,
         "mode_source": cfg.mode_source,
+        "api_key_source": cfg.api_key_source,
         "user_config_path": str(cfg.user_config_path),
         "user_config_exists": cfg.user_config_exists,
         "model": cfg.model,

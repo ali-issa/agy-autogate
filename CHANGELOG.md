@@ -7,6 +7,24 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-09
+
+### Added
+
+- Configurable API key resolution across Python, Node.js, and Go with precedence:
+  `AUTOGATE_API_KEY` > `api_key_env` in `~/.gemini/config/autogate.json` > `api_key` in
+  `~/.gemini/config/autogate.json` > `GEMINI_API_KEY` (100% backwards-compatible fallback).
+- Redacted `api_key_source` field in `--status` output (`autogate_env`, `custom_env`,
+  `user_config`, `gemini_env`, or `missing`); raw keys are never printed.
+
+### Security
+
+- Hard-deny agent `read_file`, `write_file`, and `edit_file` calls targeting
+  `~/.gemini/config/autogate.json` (including symlinks and case/trailing-dot variants) in both
+  `interactive` and `unattended` modes.
+- Ignore `api_key` and `api_key_env` if present in `policy.json` or `AUTOGATE_POLICY` so shared or
+  repo-level policy files cannot supply or hijack API keys.
+
 ## [0.2.2] - 2026-12-09
 
 ### Fixed
