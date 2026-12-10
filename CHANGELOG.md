@@ -7,6 +7,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-09
+
+### Fixed
+
+- Auto-approve non-sensitive `read_file` calls targeting symlink-resolved OS temp files (`$TMPDIR`
+  and `/tmp`, excluding AutoGate's own state directory and blocked basenames) in both `interactive`
+  and `unattended` modes so CLI tools writing temporary guides or outputs do not stall runs.
+- In `unattended` mode, route out-of-workspace and protected-path `read_file` calls (outside temp
+  and Antigravity skill/plugin directories) through `gemini-decision-1` instead of delegating to
+  blocking interactive prompts.
+
 ## [0.2.1] - 2026-12-09
 
 ### Changed

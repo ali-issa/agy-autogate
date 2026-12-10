@@ -871,9 +871,27 @@ function isTempChild(resolvedTarget) {
   const roots = new Set([safeRealpath(os.tmpdir())]);
   try {
     if (fs.statSync("/tmp").isDirectory()) roots.add(safeRealpath("/tmp"));
-  } catch {}
+  } catch {
+    // Ignore missing /tmp on platforms without a POSIX root temp directory.
+  }
   for (const root of roots) {
     if (resolvedTarget !== root && isWithinDir(resolvedTarget, root)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isAgentSkillPath(resolvedTarget) {
+  const home = os.homedir();
+  const roots = [
+    path.join(home, ".gemini", "config", "plugins"),
+    path.join(home, ".gemini", "antigravity-cli", "builtin"),
+    path.join(home, ".agents", "skills"),
+  ];
+  for (const root of roots) {
+    const realRoot = safeRealpath(root);
+    if (resolvedTarget !== realRoot && isWithinDir(resolvedTarget, realRoot)) {
       return true;
     }
   }
@@ -1882,9 +1900,6 @@ async function evaluate(payload, cfg, store) {
     if (isBlockedFile(target, payload.cwd, cfg.blockedBasenames)) {
       return { decision: "deny", reason: "blocked sensitive file" };
     }
-    if (payload.toolName === "read_file") {
-      return { decision: "allow" };
-    }
   }
 
   // Enforce circuit breaker before any auto_approve fast path so trivial calls cannot bypass or reset it.
@@ -1894,6 +1909,31 @@ async function evaluate(payload, cfg, store) {
       decision: cfg.breakerDecision,
       reason: `circuit breaker tripped (${state.consecutive} consecutive, ${state.total} total)`,
     };
+  }
+
+  if (payload.toolName === "read_file") {
+    const target = asString(payload.toolArgs.Path);
+    if (!target) {
+      return { decision: "allow" };
+    }
+    const resolved = resolveTargetPath(target, payload.cwd);
+    const inWs = isWithinWorkspaces(target, payload.workspacePaths, payload.cwd);
+    if (inWs) {
+      if (
+        cfg.mode !== "unattended" ||
+        !isProtectedEditPath(target, payload.cwd, cfg)
+      ) {
+        return { decision: "allow" };
+      }
+    } else {
+      const stateRoot = safeRealpath(cfg.stateDir);
+      if (!isWithinDir(resolved, stateRoot) && isTempChild(resolved)) {
+        return { decision: "auto_approve" };
+      }
+      if (isAgentSkillPath(resolved) || cfg.mode !== "unattended") {
+        return { decision: "allow" };
+      }
+    }
   }
 
   if (payload.toolName === "write_file" || payload.toolName === "edit_file") {

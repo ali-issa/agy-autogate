@@ -176,6 +176,73 @@ def run_suite(name: str, cmd: list[str], endpoint: str, mock: MockDecisionsState
         )
         assert res["decision"] == "allow", f"[{name}] expected allow for .env.example: {res}"
 
+        # Reading tool-generated temp files outside workspace auto-approves in both modes (0 API calls),
+        # while symlinks escaping temp, blocked basenames in temp, and AutoGate's own state dir do NOT.
+        temp_guide = tmp / "mwg-guide.md"
+        temp_guide.write_text("# guide\n", encoding="utf-8")
+        temp_dotenv = tmp / ".env"
+        temp_dotenv.write_text("SECRET=1\n", encoding="utf-8")
+        temp_escape = tmp / "escape.txt"
+        temp_escape.symlink_to("/etc/hosts")
+        state_probe = tmp / "state" / "c1.json"
+
+        before_temp = mock.request_count
+        for mode_env in ({}, {"AUTOGATE_MODE": "unattended"}):
+            res = call(
+                {
+                    "toolCall": {"name": "read_file", "args": {"Path": str(temp_guide)}},
+                    "workspacePaths": [str(ws)],
+                    "cwd": str(ws),
+                    "conversationId": "c-temp-read",
+                },
+                env_override=mode_env,
+            )
+            assert res["decision"] == "auto_approve", f"[{name}] temp read expected auto_approve ({mode_env}): {res}"
+            res = call(
+                {
+                    "toolCall": {"name": "read_file", "args": {"Path": str(temp_dotenv)}},
+                    "workspacePaths": [str(ws)],
+                    "cwd": str(ws),
+                    "conversationId": "c-temp-read",
+                },
+                env_override=mode_env,
+            )
+            assert res["decision"] == "deny", f"[{name}] temp .env expected deny ({mode_env}): {res}"
+        assert mock.request_count == before_temp, f"[{name}] temp read fast-path unexpectedly called API"
+
+        # Symlink escaping temp, state_dir, external paths, and workspace .git/config:
+        # interactive delegates (allow); unattended evaluates via Decisions API instead of stalling.
+        mock.mode = "deny"
+        for non_fast_read in (
+            str(temp_escape),
+            str(state_probe),
+            "/etc/hosts",
+            str(ws / ".git" / "config"),
+        ):
+            res_int = call(
+                {
+                    "toolCall": {"name": "read_file", "args": {"Path": non_fast_read}},
+                    "workspacePaths": [str(ws)],
+                    "cwd": str(ws),
+                    "conversationId": "c-read-int",
+                }
+            )
+            assert res_int["decision"] == "allow", (
+                f"[{name}] interactive read expected allow for {non_fast_read}: {res_int}"
+            )
+            res_un = call(
+                {
+                    "toolCall": {"name": "read_file", "args": {"Path": non_fast_read}},
+                    "workspacePaths": [str(ws)],
+                    "cwd": str(ws),
+                    "conversationId": f"c-read-un-{hash(non_fast_read)}",
+                },
+                env_override={"AUTOGATE_MODE": "unattended"},
+            )
+            assert res_un["decision"] == "deny", (
+                f"[{name}] unattended read bypassed classifier for {non_fast_read}: {res_un}"
+            )
+
         res = call(
             {
                 "toolCall": {"name": "edit_file", "args": {"Path": str(ws / "app.py")}},
@@ -377,6 +444,15 @@ def run_suite(name: str, cmd: list[str], endpoint: str, mock: MockDecisionsState
             }
         )
         assert res["decision"] == "force_ask", f"[{name}] tripped breaker expected force_ask: {res}"
+        res = call(
+            {
+                "toolCall": {"name": "read_file", "args": {"Path": str(temp_guide)}},
+                "workspacePaths": [str(ws)],
+                "cwd": str(ws),
+                "conversationId": "c-breaker",
+            }
+        )
+        assert res["decision"] == "force_ask", f"[{name}] tripped breaker temp read expected force_ask: {res}"
 
         mock.mode = "http_500"
         res = call(

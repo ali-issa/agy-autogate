@@ -1104,6 +1104,20 @@ def _is_temp_child(resolved_target: str) -> bool:
     return any(resolved_target != root and _is_within_dir(resolved_target, root) for root in roots)
 
 
+def _is_agent_skill_path(resolved_target: str) -> bool:
+    home = Path.home()
+    roots = (
+        home / ".gemini" / "config" / "plugins",
+        home / ".gemini" / "antigravity-cli" / "builtin",
+        home / ".agents" / "skills",
+    )
+    for root in roots:
+        real_root = os.path.realpath(str(root))
+        if resolved_target != real_root and _is_within_dir(resolved_target, real_root):
+            return True
+    return False
+
+
 def _is_workspace_root(resolved_target: str, workspaces: tuple[str, ...]) -> bool:
     return any(resolved_target == os.path.realpath(os.path.expanduser(ws)) for ws in workspaces)
 
@@ -1938,8 +1952,6 @@ def evaluate(payload: HookPayload, cfg: Config, store: StateStore) -> HookRespon
         target = _as_str(payload.tool_args.get("Path"))
         if _is_blocked_file(target, payload.cwd, cfg.blocked_basenames):
             return HookResponse("deny", "blocked sensitive file")
-        if payload.tool_name == "read_file":
-            return HookResponse("allow")
 
     # Enforce circuit breaker before any auto_approve fast path so trivial calls cannot bypass or reset it.
     state = store.load(payload.conversation_id)
@@ -1948,6 +1960,22 @@ def evaluate(payload: HookPayload, cfg: Config, store: StateStore) -> HookRespon
             cfg.breaker_decision,
             f"circuit breaker tripped ({state.consecutive} consecutive, {state.total} total)",
         )
+
+    if payload.tool_name == "read_file":
+        target = _as_str(payload.tool_args.get("Path"))
+        if not target:
+            return HookResponse("allow")
+        resolved = _resolve_path(target, payload.cwd)
+        in_ws = _is_within_workspaces(target, payload.workspace_paths, payload.cwd)
+        if in_ws:
+            if cfg.mode != "unattended" or not _is_protected_edit_path(target, payload.cwd, cfg):
+                return HookResponse("allow")
+        else:
+            state_root = os.path.realpath(str(cfg.state_dir))
+            if not _is_within_dir(resolved, state_root) and _is_temp_child(resolved):
+                return HookResponse("auto_approve")
+            if _is_agent_skill_path(resolved) or cfg.mode != "unattended":
+                return HookResponse("allow")
 
     if payload.tool_name in ("write_file", "edit_file"):
         target = _as_str(payload.tool_args.get("Path"))

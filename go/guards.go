@@ -253,6 +253,25 @@ func isTempChild(resolvedTarget string) bool {
 	return false
 }
 
+func isAgentSkillPath(resolvedTarget string) bool {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return false
+	}
+	roots := []string{
+		filepath.Join(home, ".gemini", "config", "plugins"),
+		filepath.Join(home, ".gemini", "antigravity-cli", "builtin"),
+		filepath.Join(home, ".agents", "skills"),
+	}
+	for _, root := range roots {
+		realRoot := safeRealpath(root)
+		if resolvedTarget != realRoot && isWithinDir(resolvedTarget, realRoot) {
+			return true
+		}
+	}
+	return false
+}
+
 func isWorkspaceRoot(resolvedTarget string, workspaces []string) bool {
 	for _, ws := range workspaces {
 		if ws != "" && resolvedTarget == safeRealpath(expandHome(ws)) {
