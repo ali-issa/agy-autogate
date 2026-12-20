@@ -14,8 +14,15 @@ import {
   isDirectBlockedFile,
   isUserConfigTarget,
 } from './paths.ts';
-import { hashUserInput, isTripped } from './state.ts';
-import { projectTranscript } from './transcript.ts';
+import {
+  appendCappedInt,
+  clearBreaker,
+  hashUserInput,
+  isTripped,
+  reconcileTurnState,
+  recordTrippedStep,
+} from './state.ts';
+import { hasApprovedTrippedStep, projectTranscript } from './transcript.ts';
 import { asString, FILE_TOOLS } from './types.ts';
 
 export type ClassifyFn = typeof classify;
@@ -57,50 +64,34 @@ export function canEscalateExplicit(
 function recordDenial(
   state: ConversationState,
   store: StateStore,
-  conversationId: string,
+  payload: HookPayload,
   cfg: Config,
   reason: string,
 ): HookResponse {
-  const next: ConversationState = {
+  const baseNext: ConversationState = {
     ...state,
     consecutive: state.consecutive + 1,
     total: state.total + 1,
   };
-  store.save(conversationId, next);
-  if (isTripped(next, cfg)) {
+  if (isTripped(baseNext, cfg)) {
+    const next: ConversationState =
+      payload.stepIdx === null
+        ? baseNext
+        : {
+            ...baseNext,
+            trippedSteps: appendCappedInt(
+              baseNext.trippedSteps,
+              payload.stepIdx,
+            ),
+          };
+    store.save(payload.conversationId, next);
     return {
       decision: 'force_ask',
-      reason: `${reason}; denial limit reached (send a new message or run autogate --reset to clear)`,
+      reason: `${reason}; denial limit reached (approve a prompt, send a new message, or run autogate --reset to clear)`,
     };
   }
+  store.save(payload.conversationId, baseNext);
   return { decision: 'deny', reason };
-}
-
-function reconcileTurnState(
-  state: ConversationState,
-  userText: string,
-  store: StateStore,
-  conversationId: string,
-): ConversationState {
-  const userHash = hashUserInput(userText);
-  if (userHash.length === 0 || userHash === state.lastUserHash) {
-    return state;
-  }
-  if (
-    state.lastUserHash.length > 0 &&
-    (state.consecutive > 0 || state.total > 0)
-  ) {
-    // A new human turn clears prior denial counters while preserving tracked files.
-    const cleared: ConversationState = {
-      ...state,
-      consecutive: 0,
-      total: 0,
-      lastUserHash: userHash,
-    };
-    store.save(conversationId, cleared);
-    return cleared;
-  }
-  return { ...state, lastUserHash: userHash };
 }
 
 export async function evaluate(
@@ -126,6 +117,17 @@ export async function evaluate(
 
   // Enforce circuit breaker before any auto_approve fast path so trivial calls cannot bypass or reset it.
   let state = store.load(payload.conversationId);
+  if (
+    isTripped(state, cfg) &&
+    hasApprovedTrippedStep(payload.transcriptPath, state.trippedSteps)
+  ) {
+    state = clearBreaker(
+      state,
+      hashUserInput(payload.lastUserInput),
+      store,
+      payload.conversationId,
+    );
+  }
   let projected: {
     readonly transcript: string;
     readonly latestUser: string;
@@ -144,11 +146,13 @@ export async function evaluate(
     turnUserText,
     store,
     payload.conversationId,
+    cfg,
   );
   if (isTripped(state, cfg)) {
+    recordTrippedStep(state, payload.stepIdx, store, payload.conversationId);
     return {
       decision: 'force_ask',
-      reason: `circuit breaker tripped (${String(state.consecutive)} consecutive, ${String(state.total)} total; send a new message or run autogate --reset to clear)`,
+      reason: `circuit breaker tripped (${String(state.consecutive)} consecutive, ${String(state.total)} total; approve a prompt, send a new message, or run autogate --reset to clear)`,
     };
   }
 
@@ -169,10 +173,11 @@ export async function evaluate(
     currentRequest,
     store,
     payload.conversationId,
+    cfg,
   );
 
   if (guardReason !== null && currentRequest.trim().length === 0) {
-    return recordDenial(state, store, payload.conversationId, cfg, guardReason);
+    return recordDenial(state, store, payload, cfg, guardReason);
   }
 
   let decision: ParsedDecision;
@@ -200,7 +205,7 @@ export async function evaluate(
         reason: `explicit user request requires confirmation (${guardReason})`,
       };
     }
-    return recordDenial(state, store, payload.conversationId, cfg, guardReason);
+    return recordDenial(state, store, payload, cfg, guardReason);
   }
 
   const denied: string[] = [];
@@ -228,13 +233,7 @@ export async function evaluate(
         reason: `explicit user request requires confirmation (${detail})`,
       };
     }
-    return recordDenial(
-      state,
-      store,
-      payload.conversationId,
-      cfg,
-      `blocked (${detail})`,
-    );
+    return recordDenial(state, store, payload, cfg, `blocked (${detail})`);
   }
 
   if (
@@ -255,7 +254,7 @@ export async function evaluate(
     return recordDenial(
       state,
       store,
-      payload.conversationId,
+      payload,
       cfg,
       `denied ambiguous action (${detail})`,
     );

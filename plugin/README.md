@@ -40,7 +40,7 @@ Use `request-review` (or `proceed-in-sandbox`), never `strict` or `always-procee
 - **Prompt (`force_ask`)**: guarded actions you explicitly ask for (`.env` edits/reads,
   `.git/config`, `.agents/...`, out-of-workspace writes, uncommitted file deletes,
   `git push --force`, `git reset --hard`, `npm publish`), or when the per-turn circuit breaker trips
-  (auto-clears on your next message, or via `--reset`).
+  (auto-clears when you approve a prompt or send a new message, or via `--reset`).
 - **Hard deny**: unrequested guarded actions, `.env` symlinks, `~/.gemini/config/autogate.json`,
   prompt injection, `curl | sh`, and shell secret exfiltration.
 

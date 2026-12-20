@@ -74,6 +74,7 @@ export interface HookPayload {
   readonly transcriptPath: string;
   readonly artifactDirectoryPath: string;
   readonly lastUserInput: string;
+  readonly stepIdx: number | null;
 }
 
 export interface HookResponse {
@@ -85,6 +86,7 @@ export interface ConversationState {
   readonly consecutive: number;
   readonly total: number;
   readonly lastUserHash: string;
+  readonly trippedSteps: readonly number[];
   readonly createdFiles: readonly string[];
   readonly agentModifiedCleanFiles: readonly string[];
 }
@@ -102,6 +104,7 @@ export const MAX_COMMAND_CHARS: number = 65_536;
 export const MAX_USER_REQUEST_CHARS: number = 4_000;
 export const MAX_TRACKED_FILES: number = 500;
 export const MAX_DIR_WALK_FILES: number = 500;
+export const MAX_TRIPPED_STEPS: number = 32;
 
 export const FILE_TOOLS: ReadonlySet<string> = new Set([
   'read_file',

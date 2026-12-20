@@ -99,6 +99,13 @@ export function parseHookPayload(raw: unknown): HookPayload {
         (item): item is string => typeof item === 'string' && item.length > 0,
       )
     : [];
+  const rawStepIdx = raw['stepIdx'];
+  const stepIdx =
+    typeof rawStepIdx === 'number' &&
+    Number.isInteger(rawStepIdx) &&
+    rawStepIdx >= 0
+      ? rawStepIdx
+      : null;
   return {
     toolName: asString(toolCall['name']),
     toolArgs: asObject(toolCall['args']),
@@ -108,6 +115,7 @@ export function parseHookPayload(raw: unknown): HookPayload {
     transcriptPath: asString(raw['transcriptPath']),
     artifactDirectoryPath: asString(raw['artifactDirectoryPath']),
     lastUserInput: asString(raw['lastUserInput']),
+    stepIdx,
   };
 }
 

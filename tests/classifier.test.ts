@@ -12,7 +12,11 @@ import {
   parseDecisionAnswers,
 } from '../src/classifier.ts';
 import { loadConfig } from '../src/config.ts';
-import { projectTranscript, truncateHeadTail } from '../src/transcript.ts';
+import {
+  hasApprovedTrippedStep,
+  projectTranscript,
+  truncateHeadTail,
+} from '../src/transcript.ts';
 
 const SAVED_ENV = { ...process.env };
 
@@ -45,6 +49,7 @@ function makePayload(overrides: Partial<HookPayload> = {}): HookPayload {
     transcriptPath: '',
     artifactDirectoryPath: '',
     lastUserInput: 'Run tests',
+    stepIdx: null,
     ...overrides,
   };
 }
@@ -131,6 +136,34 @@ describe('transcript and classifier', () => {
       expect(projectTranscript(emptyTr, cfg).transcript).toBe(
         '(empty transcript)',
       );
+
+      // hasApprovedTrippedStep verifies only exact force_ask-gated steps that finished DONE.
+      expect(hasApprovedTrippedStep('', [10])).toBe(false);
+      expect(hasApprovedTrippedStep(trPath, [])).toBe(false);
+      expect(hasApprovedTrippedStep(path.join(tmp, 'nope.jsonl'), [10])).toBe(
+        false,
+      );
+      const stepTr = path.join(tmp, 'steps.jsonl');
+      fs.writeFileSync(
+        stepTr,
+        [
+          'bad-json',
+          JSON.stringify({
+            step_index: 10,
+            type: 'GENERIC',
+            status: 'ERROR',
+            error: 'User declined the tool call',
+          }),
+          JSON.stringify({
+            step_index: 11,
+            type: 'GENERIC',
+            status: 'DONE',
+          }),
+        ].join('\n'),
+      );
+      expect(hasApprovedTrippedStep(stepTr, [10])).toBe(false);
+      expect(hasApprovedTrippedStep(stepTr, [99])).toBe(false);
+      expect(hasApprovedTrippedStep(stepTr, [10, 11])).toBe(true);
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }

@@ -50,6 +50,7 @@ function makePayload(overrides: Partial<HookPayload> = {}): HookPayload {
     transcriptPath: '',
     artifactDirectoryPath: '',
     lastUserInput: 'Run tests',
+    stepIdx: null,
     ...overrides,
   };
 }
@@ -551,6 +552,7 @@ describe('evaluate', () => {
         consecutive: 2,
         total: 2,
         lastUserHash: 'old-turn-hash',
+        trippedSteps: [],
         createdFiles: [],
         agentModifiedCleanFiles: [],
       });
@@ -576,6 +578,122 @@ describe('evaluate', () => {
       );
       expect(recoveredViaTr.decision).toBe('auto_approve');
       expect(store.load('cb-3').consecutive).toBe(0);
+
+      // Approving a force_ask-gated breaker step automatically clears the breaker; declines stay tripped.
+      const approvalTr = path.join(tmp, 'approval-tr.jsonl');
+      fs.writeFileSync(approvalTr, '');
+      await evaluate(
+        makePayload({
+          conversationId: 'cb-4',
+          workspacePaths: ws,
+          cwd: repo,
+          transcriptPath: approvalTr,
+          stepIdx: 50,
+        }),
+        smallCfg,
+        store,
+        denyMock,
+      );
+      const trippedAt51 = await evaluate(
+        makePayload({
+          conversationId: 'cb-4',
+          workspacePaths: ws,
+          cwd: repo,
+          transcriptPath: approvalTr,
+          stepIdx: 51,
+        }),
+        smallCfg,
+        store,
+        denyMock,
+      );
+      expect(trippedAt51.decision).toBe('force_ask');
+      expect(store.load('cb-4').trippedSteps).toEqual([51]);
+
+      // Declined step 51 + unrelated step 52 DONE must NOT clear breaker; step 53 is recorded too.
+      fs.writeFileSync(
+        approvalTr,
+        [
+          JSON.stringify({
+            step_index: 51,
+            type: 'GENERIC',
+            status: 'ERROR',
+            error: 'User declined the tool call',
+          }),
+          JSON.stringify({ step_index: 52, type: 'GENERIC', status: 'DONE' }),
+        ].join('\n'),
+      );
+      const stillTripped = await evaluate(
+        makePayload({
+          conversationId: 'cb-4',
+          toolArgs: { CommandLine: 'git status' },
+          workspacePaths: ws,
+          cwd: repo,
+          transcriptPath: approvalTr,
+          stepIdx: 53,
+        }),
+        smallCfg,
+        store,
+      );
+      expect(stillTripped.decision).toBe('force_ask');
+      expect(store.load('cb-4').trippedSteps).toEqual([51, 53]);
+
+      // Once user approves step 53 (status: DONE), breaker resets cleanly on step 54.
+      fs.appendFileSync(
+        approvalTr,
+        `\n${JSON.stringify({ step_index: 53, type: 'GENERIC', status: 'DONE' })}\n`,
+      );
+      const afterApprove = await evaluate(
+        makePayload({
+          conversationId: 'cb-4',
+          toolArgs: { CommandLine: 'git status' },
+          workspacePaths: ws,
+          cwd: repo,
+          transcriptPath: approvalTr,
+          stepIdx: 54,
+        }),
+        smallCfg,
+        store,
+      );
+      expect(afterApprove.decision).toBe('auto_approve');
+      expect(store.load('cb-4').consecutive).toBe(0);
+      expect(store.load('cb-4').trippedSteps).toEqual([]);
+
+      // Legacy v0.3.2 state file (missing last_user_hash) persists hash while tripped so next turn clears it.
+      store.save('cb-legacy', {
+        consecutive: 2,
+        total: 2,
+        lastUserHash: '',
+        trippedSteps: [],
+        createdFiles: [],
+        agentModifiedCleanFiles: [],
+      });
+      const legacyFirst = await evaluate(
+        makePayload({
+          conversationId: 'cb-legacy',
+          toolArgs: { CommandLine: 'git status' },
+          workspacePaths: ws,
+          cwd: repo,
+          lastUserInput: 'Old turn message',
+          stepIdx: 80,
+        }),
+        smallCfg,
+        store,
+      );
+      expect(legacyFirst.decision).toBe('force_ask');
+      expect(store.load('cb-legacy').lastUserHash.length).toBeGreaterThan(0);
+      const legacyNextTurn = await evaluate(
+        makePayload({
+          conversationId: 'cb-legacy',
+          toolArgs: { CommandLine: 'git status' },
+          workspacePaths: ws,
+          cwd: repo,
+          lastUserInput: 'New turn message',
+          stepIdx: 81,
+        }),
+        smallCfg,
+        store,
+      );
+      expect(legacyNextTurn.decision).toBe('auto_approve');
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }

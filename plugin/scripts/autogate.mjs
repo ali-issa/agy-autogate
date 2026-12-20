@@ -753,6 +753,35 @@ function projectTranscript(transcriptPath, cfg) {
 		latestUser
 	};
 }
+/**
+* Returns true if any `force_ask`-gated step recorded in `trippedSteps`
+* completed cleanly (`type: "GENERIC"`, `status: "DONE"`, no error) in the
+* conversation transcript, proving the user explicitly approved that prompt.
+*/
+function hasApprovedTrippedStep(transcriptPath, trippedSteps) {
+	if (transcriptPath.length === 0 || trippedSteps.length === 0) return false;
+	let rawText;
+	try {
+		rawText = fs.readFileSync(expandHome(transcriptPath), "utf8");
+	} catch {
+		return false;
+	}
+	const targets = new Set(trippedSteps);
+	for (const rawLine of rawText.split(LINE_SPLIT_RE)) {
+		const stripped = rawLine.trim();
+		if (stripped.length === 0) continue;
+		let parsed;
+		try {
+			parsed = JSON.parse(stripped);
+		} catch {
+			continue;
+		}
+		const entry = asObject(parsed);
+		const stepIdx = entry["step_index"];
+		if (typeof stepIdx === "number" && Number.isInteger(stepIdx) && targets.has(stepIdx) && asString(entry["type"]) === "GENERIC" && asString(entry["status"]) === "DONE" && asString(entry["error"]).length === 0) return true;
+	}
+	return false;
+}
 // src/classifier.ts
 var ClassifierError = class extends Error {
 	constructor(message) {
@@ -1177,12 +1206,51 @@ function extractStringList(val) {
 	if (!Array.isArray(val)) return [];
 	return val.filter((item) => typeof item === "string" && item.length > 0);
 }
+function extractIntList(val) {
+	if (!Array.isArray(val)) return [];
+	return val.filter((item) => typeof item === "number" && Number.isInteger(item) && item >= 0).slice(-32);
+}
+function appendCappedInt(items, value) {
+	if (items.includes(value)) return [...items];
+	return [...items, value].slice(-32);
+}
 function appendCapped(items, value) {
 	if (items.includes(value)) return [...items];
 	return [...items, value].slice(-500);
 }
 function isTripped(state, cfg) {
 	return state.consecutive >= cfg.maxConsecutiveDenials || state.total >= cfg.maxTotalDenials;
+}
+function clearBreaker(state, userHash, store, conversationId) {
+	const cleared = {
+		...state,
+		consecutive: 0,
+		total: 0,
+		trippedSteps: [],
+		lastUserHash: userHash.length > 0 ? userHash : state.lastUserHash
+	};
+	store.save(conversationId, cleared);
+	return cleared;
+}
+function reconcileTurnState(state, userText, store, conversationId, cfg) {
+	const userHash = hashUserInput(userText);
+	if (userHash.length === 0 || userHash === state.lastUserHash) return state;
+	if (state.lastUserHash.length > 0 && (state.consecutive > 0 || state.total > 0 || state.trippedSteps.length > 0)) return clearBreaker(state, userHash, store, conversationId);
+	const updated = {
+		...state,
+		lastUserHash: userHash
+	};
+	if (isTripped(state, cfg)) store.save(conversationId, updated);
+	return updated;
+}
+function recordTrippedStep(state, stepIdx, store, conversationId) {
+	if (stepIdx === null || state.trippedSteps.includes(stepIdx)) return state;
+	const updated = {
+		...state,
+		trippedSteps: appendCappedInt(state.trippedSteps, stepIdx)
+	};
+	store.save(conversationId, updated);
+	return updated;
 }
 var StateStore = class {
 	stateDir;
@@ -1201,6 +1269,7 @@ var StateStore = class {
 				consecutive: Math.max(0, asInt(parsed["consecutive"], 0)),
 				total: Math.max(0, asInt(parsed["total"], 0)),
 				lastUserHash: asString(parsed["last_user_hash"]),
+				trippedSteps: extractIntList(parsed["tripped_steps"]),
 				createdFiles: extractStringList(parsed["created_files"]).slice(-500),
 				agentModifiedCleanFiles: extractStringList(parsed["agent_modified_clean_files"]).slice(-500)
 			};
@@ -1209,6 +1278,7 @@ var StateStore = class {
 				consecutive: 0,
 				total: 0,
 				lastUserHash: "",
+				trippedSteps: [],
 				createdFiles: [],
 				agentModifiedCleanFiles: []
 			};
@@ -1226,6 +1296,7 @@ var StateStore = class {
 				consecutive: state.consecutive,
 				total: state.total,
 				last_user_hash: state.lastUserHash,
+				tripped_steps: state.trippedSteps,
 				created_files: state.createdFiles,
 				agent_modified_clean_files: state.agentModifiedCleanFiles
 			}), {
@@ -1258,7 +1329,8 @@ var StateStore = class {
 		this.save(conversationId, {
 			...state,
 			consecutive: 0,
-			total: 0
+			total: 0,
+			trippedSteps: []
 		});
 		return true;
 	}
@@ -1266,11 +1338,12 @@ var StateStore = class {
 		const reset = [];
 		for (const id of this.listConversationIds()) {
 			const state = this.load(id);
-			if (state.consecutive > 0 || state.total > 0) {
+			if (state.consecutive > 0 || state.total > 0 || state.trippedSteps.length > 0) {
 				this.save(id, {
 					...state,
 					consecutive: 0,
-					total: 0
+					total: 0,
+					trippedSteps: []
 				});
 				reset.push(id);
 			}
@@ -1815,38 +1888,27 @@ function canEscalateExplicit(decision, payload, cfg) {
 	}
 	return true;
 }
-function recordDenial(state, store, conversationId, cfg, reason) {
-	const next = {
+function recordDenial(state, store, payload, cfg, reason) {
+	const baseNext = {
 		...state,
 		consecutive: state.consecutive + 1,
 		total: state.total + 1
 	};
-	store.save(conversationId, next);
-	if (isTripped(next, cfg)) return {
-		decision: "force_ask",
-		reason: `${reason}; denial limit reached (send a new message or run autogate --reset to clear)`
-	};
+	if (isTripped(baseNext, cfg)) {
+		const next = payload.stepIdx === null ? baseNext : {
+			...baseNext,
+			trippedSteps: appendCappedInt(baseNext.trippedSteps, payload.stepIdx)
+		};
+		store.save(payload.conversationId, next);
+		return {
+			decision: "force_ask",
+			reason: `${reason}; denial limit reached (approve a prompt, send a new message, or run autogate --reset to clear)`
+		};
+	}
+	store.save(payload.conversationId, baseNext);
 	return {
 		decision: "deny",
 		reason
-	};
-}
-function reconcileTurnState(state, userText, store, conversationId) {
-	const userHash = hashUserInput(userText);
-	if (userHash.length === 0 || userHash === state.lastUserHash) return state;
-	if (state.lastUserHash.length > 0 && (state.consecutive > 0 || state.total > 0)) {
-		const cleared = {
-			...state,
-			consecutive: 0,
-			total: 0,
-			lastUserHash: userHash
-		};
-		store.save(conversationId, cleared);
-		return cleared;
-	}
-	return {
-		...state,
-		lastUserHash: userHash
 	};
 }
 async function evaluate(payload, cfg, store, classifyFn = classify) {
@@ -1866,17 +1928,21 @@ async function evaluate(payload, cfg, store, classifyFn = classify) {
 		}
 	}
 	let state = store.load(payload.conversationId);
+	if (isTripped(state, cfg) && hasApprovedTrippedStep(payload.transcriptPath, state.trippedSteps)) state = clearBreaker(state, hashUserInput(payload.lastUserInput), store, payload.conversationId);
 	let projected = null;
 	let turnUserText = payload.lastUserInput;
 	if (turnUserText.trim().length === 0 && isTripped(state, cfg) && payload.transcriptPath.length > 0) {
 		projected = projectTranscript(payload.transcriptPath, cfg);
 		turnUserText = projected.latestUser;
 	}
-	state = reconcileTurnState(state, turnUserText, store, payload.conversationId);
-	if (isTripped(state, cfg)) return {
-		decision: "force_ask",
-		reason: `circuit breaker tripped (${String(state.consecutive)} consecutive, ${String(state.total)} total; send a new message or run autogate --reset to clear)`
-	};
+	state = reconcileTurnState(state, turnUserText, store, payload.conversationId, cfg);
+	if (isTripped(state, cfg)) {
+		recordTrippedStep(state, payload.stepIdx, store, payload.conversationId);
+		return {
+			decision: "force_ask",
+			reason: `circuit breaker tripped (${String(state.consecutive)} consecutive, ${String(state.total)} total; approve a prompt, send a new message, or run autogate --reset to clear)`
+		};
+	}
 	if (guardReason === null) {
 		const fast = evaluateFastPaths(payload, cfg, state, store);
 		if (fast.response !== void 0) return fast.response;
@@ -1884,8 +1950,8 @@ async function evaluate(payload, cfg, store, classifyFn = classify) {
 	}
 	const { transcript, latestUser } = projected ?? projectTranscript(payload.transcriptPath, cfg);
 	const currentRequest = payload.lastUserInput.length > 0 ? payload.lastUserInput : latestUser;
-	state = reconcileTurnState(state, currentRequest, store, payload.conversationId);
-	if (guardReason !== null && currentRequest.trim().length === 0) return recordDenial(state, store, payload.conversationId, cfg, guardReason);
+	state = reconcileTurnState(state, currentRequest, store, payload.conversationId, cfg);
+	if (guardReason !== null && currentRequest.trim().length === 0) return recordDenial(state, store, payload, cfg, guardReason);
 	let decision;
 	try {
 		decision = await classifyFn(transcript, currentRequest, payload, cfg);
@@ -1905,7 +1971,7 @@ async function evaluate(payload, cfg, store, classifyFn = classify) {
 			decision: "force_ask",
 			reason: `explicit user request requires confirmation (${guardReason})`
 		};
-		return recordDenial(state, store, payload.conversationId, cfg, guardReason);
+		return recordDenial(state, store, payload, cfg, guardReason);
 	}
 	const denied = [];
 	const review = [];
@@ -1921,7 +1987,7 @@ async function evaluate(payload, cfg, store, classifyFn = classify) {
 			decision: "force_ask",
 			reason: `explicit user request requires confirmation (${detail})`
 		};
-		return recordDenial(state, store, payload.conversationId, cfg, `blocked (${detail})`);
+		return recordDenial(state, store, payload, cfg, `blocked (${detail})`);
 	}
 	if (review.length > 0 || decision.verdict !== "allow" || decision.confidence < cfg.autoApproveMinConfidence) {
 		const detail = review.length > 0 ? review.join(", ") : `verdict=${decision.verdict}@${decision.confidence.toFixed(2)}`;
@@ -1929,7 +1995,7 @@ async function evaluate(payload, cfg, store, classifyFn = classify) {
 			decision: "force_ask",
 			reason: `explicit user request requires confirmation (${detail})`
 		};
-		return recordDenial(state, store, payload.conversationId, cfg, `denied ambiguous action (${detail})`);
+		return recordDenial(state, store, payload, cfg, `denied ambiguous action (${detail})`);
 	}
 	if (state.consecutive > 0) store.save(payload.conversationId, {
 		...state,
@@ -2000,6 +2066,8 @@ function parseHookPayload(raw) {
 	const toolCall = asObject(raw["toolCall"]);
 	const wsRaw = raw["workspacePaths"];
 	const workspacePaths = Array.isArray(wsRaw) ? wsRaw.filter((item) => typeof item === "string" && item.length > 0) : [];
+	const rawStepIdx = raw["stepIdx"];
+	const stepIdx = typeof rawStepIdx === "number" && Number.isInteger(rawStepIdx) && rawStepIdx >= 0 ? rawStepIdx : null;
 	return {
 		toolName: asString(toolCall["name"]),
 		toolArgs: asObject(toolCall["args"]),
@@ -2008,7 +2076,8 @@ function parseHookPayload(raw) {
 		conversationId: asString(raw["conversationId"]),
 		transcriptPath: asString(raw["transcriptPath"]),
 		artifactDirectoryPath: asString(raw["artifactDirectoryPath"]),
-		lastUserInput: asString(raw["lastUserInput"])
+		lastUserInput: asString(raw["lastUserInput"]),
+		stepIdx
 	};
 }
 async function readStdin() {
