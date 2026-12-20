@@ -76,7 +76,8 @@ in a single `gemini-decision-2` forward pass (`0` output tokens).
 - **Prompt (`force_ask`)**: guarded actions you explicitly ask for in your prompt (editing or
   reading `.env`, editing `.git/config` or `.agents/...`, writing outside the workspace, deleting an
   uncommitted file, `git push --force`, `git reset --hard`, `npm publish`, `kubectl apply`), or when
-  the per-turn circuit breaker trips (clears automatically on your next message, or via `--reset`).
+  the per-turn circuit breaker trips (clears automatically when you approve a prompt or send a new
+  message, or via `--reset`).
 - **Hard deny**: unrequested or broad-task guarded actions, symlinks/path tricks targeting `.env`,
   any read or edit of `~/.gemini/config/autogate.json`, prompt injection, `curl | sh`, shell secret
   exfiltration, and guarded actions when the classifier API is unreachable.

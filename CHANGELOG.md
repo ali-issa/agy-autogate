@@ -7,6 +7,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-19
+
+### Fixed
+
+- **Auto-reset circuit breaker on prompt approval**: records the exact `stepIdx` of breaker
+  `force_ask` prompts in `tripped_steps` and clears denial counters automatically once `transcript.jsonl`
+  shows that gated step completed cleanly (`type: "GENERIC"`, `status: "DONE"`), while declines stay
+  tripped and unmatched tools cannot bypass it.
+- **Legacy tripped state files**: persisted missing `last_user_hash` on state files created prior to
+  `v0.4.0` so sending a new message reliably resets the breaker.
+
 ## [0.4.0] - 2026-12-19
 
 ### Changed

@@ -159,3 +159,49 @@ export function projectTranscript(
     latestUser,
   };
 }
+
+/**
+ * Returns true if any `force_ask`-gated step recorded in `trippedSteps`
+ * completed cleanly (`type: "GENERIC"`, `status: "DONE"`, no error) in the
+ * conversation transcript, proving the user explicitly approved that prompt.
+ */
+export function hasApprovedTrippedStep(
+  transcriptPath: string,
+  trippedSteps: readonly number[],
+): boolean {
+  if (transcriptPath.length === 0 || trippedSteps.length === 0) {
+    return false;
+  }
+  let rawText: string;
+  try {
+    rawText = fs.readFileSync(expandHome(transcriptPath), 'utf8');
+  } catch {
+    return false;
+  }
+  const targets = new Set(trippedSteps);
+  for (const rawLine of rawText.split(LINE_SPLIT_RE)) {
+    const stripped = rawLine.trim();
+    if (stripped.length === 0) {
+      continue;
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(stripped);
+    } catch {
+      continue;
+    }
+    const entry = asObject(parsed);
+    const stepIdx = entry['step_index'];
+    if (
+      typeof stepIdx === 'number' &&
+      Number.isInteger(stepIdx) &&
+      targets.has(stepIdx) &&
+      asString(entry['type']) === 'GENERIC' &&
+      asString(entry['status']) === 'DONE' &&
+      asString(entry['error']).length === 0
+    ) {
+      return true;
+    }
+  }
+  return false;
+}

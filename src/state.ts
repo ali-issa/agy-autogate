@@ -4,7 +4,13 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { asInt, asObject, asString, MAX_TRACKED_FILES } from './types.ts';
+import {
+  asInt,
+  asObject,
+  asString,
+  MAX_TRACKED_FILES,
+  MAX_TRIPPED_STEPS,
+} from './types.ts';
 
 const SAFE_ID_RE = /[^a-zA-Z0-9_-]/gu;
 
@@ -29,6 +35,29 @@ function extractStringList(val: unknown): string[] {
   );
 }
 
+function extractIntList(val: unknown): number[] {
+  if (!Array.isArray(val)) {
+    return [];
+  }
+  return val
+    .filter(
+      (item): item is number =>
+        typeof item === 'number' && Number.isInteger(item) && item >= 0,
+    )
+    .slice(-MAX_TRIPPED_STEPS);
+}
+
+export function appendCappedInt(
+  items: readonly number[],
+  value: number,
+): number[] {
+  if (items.includes(value)) {
+    return [...items];
+  }
+  const updated = [...items, value];
+  return updated.slice(-MAX_TRIPPED_STEPS);
+}
+
 export function appendCapped(
   items: readonly string[],
   value: string,
@@ -45,6 +74,66 @@ export function isTripped(state: ConversationState, cfg: Config): boolean {
     state.consecutive >= cfg.maxConsecutiveDenials ||
     state.total >= cfg.maxTotalDenials
   );
+}
+
+export function clearBreaker(
+  state: ConversationState,
+  userHash: string,
+  store: StateStore,
+  conversationId: string,
+): ConversationState {
+  const cleared: ConversationState = {
+    ...state,
+    consecutive: 0,
+    total: 0,
+    trippedSteps: [],
+    lastUserHash: userHash.length > 0 ? userHash : state.lastUserHash,
+  };
+  store.save(conversationId, cleared);
+  return cleared;
+}
+
+export function reconcileTurnState(
+  state: ConversationState,
+  userText: string,
+  store: StateStore,
+  conversationId: string,
+  cfg: Config,
+): ConversationState {
+  const userHash = hashUserInput(userText);
+  if (userHash.length === 0 || userHash === state.lastUserHash) {
+    return state;
+  }
+  if (
+    state.lastUserHash.length > 0 &&
+    (state.consecutive > 0 || state.total > 0 || state.trippedSteps.length > 0)
+  ) {
+    // A new human turn clears prior denial counters while preserving tracked files.
+    return clearBreaker(state, userHash, store, conversationId);
+  }
+  const updated: ConversationState = { ...state, lastUserHash: userHash };
+  // Persist missing hash on legacy tripped state files so the next user turn can auto-clear.
+  if (isTripped(state, cfg)) {
+    store.save(conversationId, updated);
+  }
+  return updated;
+}
+
+export function recordTrippedStep(
+  state: ConversationState,
+  stepIdx: number | null,
+  store: StateStore,
+  conversationId: string,
+): ConversationState {
+  if (stepIdx === null || state.trippedSteps.includes(stepIdx)) {
+    return state;
+  }
+  const updated: ConversationState = {
+    ...state,
+    trippedSteps: appendCappedInt(state.trippedSteps, stepIdx),
+  };
+  store.save(conversationId, updated);
+  return updated;
 }
 
 export class StateStore {
@@ -68,6 +157,7 @@ export class StateStore {
         consecutive: Math.max(0, asInt(parsed['consecutive'], 0)),
         total: Math.max(0, asInt(parsed['total'], 0)),
         lastUserHash: asString(parsed['last_user_hash']),
+        trippedSteps: extractIntList(parsed['tripped_steps']),
         createdFiles: extractStringList(parsed['created_files']).slice(
           -MAX_TRACKED_FILES,
         ),
@@ -80,6 +170,7 @@ export class StateStore {
         consecutive: 0,
         total: 0,
         lastUserHash: '',
+        trippedSteps: [],
         createdFiles: [],
         agentModifiedCleanFiles: [],
       };
@@ -101,6 +192,7 @@ export class StateStore {
           consecutive: state.consecutive,
           total: state.total,
           last_user_hash: state.lastUserHash,
+          tripped_steps: state.trippedSteps,
           created_files: state.createdFiles,
           agent_modified_clean_files: state.agentModifiedCleanFiles,
         }),
@@ -141,7 +233,12 @@ export class StateStore {
       return false;
     }
     const state = this.load(conversationId);
-    this.save(conversationId, { ...state, consecutive: 0, total: 0 });
+    this.save(conversationId, {
+      ...state,
+      consecutive: 0,
+      total: 0,
+      trippedSteps: [],
+    });
     return true;
   }
 
@@ -149,8 +246,17 @@ export class StateStore {
     const reset: string[] = [];
     for (const id of this.listConversationIds()) {
       const state = this.load(id);
-      if (state.consecutive > 0 || state.total > 0) {
-        this.save(id, { ...state, consecutive: 0, total: 0 });
+      if (
+        state.consecutive > 0 ||
+        state.total > 0 ||
+        state.trippedSteps.length > 0
+      ) {
+        this.save(id, {
+          ...state,
+          consecutive: 0,
+          total: 0,
+          trippedSteps: [],
+        });
         reset.push(id);
       }
     }

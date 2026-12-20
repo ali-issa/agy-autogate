@@ -33,6 +33,7 @@ describe('cli', () => {
         consecutive: 5,
         total: 12,
         lastUserHash: 'abc',
+        trippedSteps: [42],
         createdFiles: ['/repo/temp.ts'],
         agentModifiedCleanFiles: ['/repo/clean.ts'],
       });
@@ -97,6 +98,7 @@ describe('cli', () => {
         consecutive: 2,
         total: 2,
         lastUserHash: 'h',
+        trippedSteps: [],
         createdFiles: [],
         agentModifiedCleanFiles: [],
       });
@@ -174,7 +176,14 @@ describe('cli', () => {
         transcriptPath: '',
         artifactDirectoryPath: '',
         lastUserInput: '',
+        stepIdx: null,
       });
+      expect(
+        parseHookPayload({
+          toolCall: { name: 'run_command', args: {} },
+          stepIdx: 19,
+        }).stepIdx,
+      ).toBe(19);
 
       out = '';
       const code = await runMain(
