@@ -51,5 +51,5 @@ about most:
 ## Out of scope
 
 - Misconfiguration of Antigravity itself (such as setting `toolPermission` to `"always-proceed"`).
-- Probabilistic misclassification by `gemini-decision-1` on novel natural-language edge cases that
+- Probabilistic misclassification by `gemini-decision-2` on novel natural-language edge cases that
   are not deterministic guard bypasses (still welcome as normal bug reports or policy tuning PRs).
