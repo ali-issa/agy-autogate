@@ -1,8 +1,8 @@
 {
   "name": "agy-autogate",
-  "version": "0.3.2",
+  "version": "0.4.0",
   "private": true,
-  "description": "PreToolUse permission classifier for Antigravity (agy), backed by the Gemini Decisions API (gemini-decision-1).",
+  "description": "PreToolUse permission classifier for Antigravity (agy), backed by the Gemini Decisions API (gemini-decision-2).",
   "homepage": "https://github.com/ali-issa/agy-autogate#readme",
   "bugs": "https://github.com/ali-issa/agy-autogate/issues",
   "license": "MIT",

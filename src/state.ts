@@ -4,9 +4,21 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { asInt, asObject, MAX_TRACKED_FILES } from './types.ts';
+import { asInt, asObject, asString, MAX_TRACKED_FILES } from './types.ts';
 
 const SAFE_ID_RE = /[^a-zA-Z0-9_-]/gu;
+
+export function hashUserInput(text: string): string {
+  const normalized = text.trim();
+  if (normalized.length === 0) {
+    return '';
+  }
+  return crypto
+    .createHash('sha256')
+    .update(normalized)
+    .digest('hex')
+    .slice(0, 32);
+}
 
 function extractStringList(val: unknown): string[] {
   if (!Array.isArray(val)) {
@@ -55,6 +67,7 @@ export class StateStore {
       return {
         consecutive: Math.max(0, asInt(parsed['consecutive'], 0)),
         total: Math.max(0, asInt(parsed['total'], 0)),
+        lastUserHash: asString(parsed['last_user_hash']),
         createdFiles: extractStringList(parsed['created_files']).slice(
           -MAX_TRACKED_FILES,
         ),
@@ -66,6 +79,7 @@ export class StateStore {
       return {
         consecutive: 0,
         total: 0,
+        lastUserHash: '',
         createdFiles: [],
         agentModifiedCleanFiles: [],
       };
@@ -86,6 +100,7 @@ export class StateStore {
         JSON.stringify({
           consecutive: state.consecutive,
           total: state.total,
+          last_user_hash: state.lastUserHash,
           created_files: state.createdFiles,
           agent_modified_clean_files: state.agentModifiedCleanFiles,
         }),
@@ -99,5 +114,46 @@ export class StateStore {
         // Best-effort cleanup of temp file on write failure.
       }
     }
+  }
+
+  public listConversationIds(): string[] {
+    let entries: string[];
+    try {
+      entries = fs.readdirSync(this.stateDir);
+    } catch {
+      return [];
+    }
+    return entries
+      .filter((name) => name.endsWith('.json') && !name.startsWith('.tmp-'))
+      .map((name) => name.slice(0, -'.json'.length))
+      .toSorted();
+  }
+
+  public listTripped(cfg: Config): string[] {
+    return this.listConversationIds().filter((id) =>
+      isTripped(this.load(id), cfg),
+    );
+  }
+
+  public resetCounters(conversationId: string): boolean {
+    const target = this.pathFor(conversationId);
+    if (!fs.existsSync(target)) {
+      return false;
+    }
+    const state = this.load(conversationId);
+    this.save(conversationId, { ...state, consecutive: 0, total: 0 });
+    return true;
+  }
+
+  public resetAllCounters(): string[] {
+    const reset: string[] = [];
+    for (const id of this.listConversationIds()) {
+      const state = this.load(id);
+      if (state.consecutive > 0 || state.total > 0) {
+        this.save(id, { ...state, consecutive: 0, total: 0 });
+        reset.push(id);
+      }
+    }
+    return reset;
   }
 }

@@ -6,6 +6,7 @@ import { expandHome } from './paths.ts';
 import { asObject, asString, MAX_USER_REQUEST_CHARS } from './types.ts';
 
 const USER_REQUEST_RE = /<USER_REQUEST>\s*([\s\S]*?)\s*<\/USER_REQUEST>/u;
+const METADATA_RE = /<ADDITIONAL_METADATA>[\s\S]*?<\/ADDITIONAL_METADATA>/gu;
 const LINE_SPLIT_RE = /\r?\n/u;
 
 export function truncateHeadTail(text: string, maxLen: number): string {
@@ -40,6 +41,28 @@ function trimJsonlTail(lines: readonly string[], maxChars: number): string {
   return joined.length <= maxChars ? joined : joined.slice(-maxChars);
 }
 
+function formatArgValue(val: unknown): string {
+  if (typeof val === 'string') {
+    const trimmed = val.trim();
+    if (
+      trimmed.length >= 2 &&
+      trimmed.startsWith('"') &&
+      trimmed.endsWith('"')
+    ) {
+      try {
+        const parsed: unknown = JSON.parse(trimmed);
+        if (typeof parsed === 'string') {
+          return parsed.slice(0, 500);
+        }
+      } catch {
+        // Keep raw string when not a JSON-encoded string literal.
+      }
+    }
+    return val.slice(0, 500);
+  }
+  return String(val).slice(0, 500);
+}
+
 function appendToolCalls(toolCalls: unknown, lines: string[]): void {
   if (!Array.isArray(toolCalls)) {
     return;
@@ -52,10 +75,18 @@ function appendToolCalls(toolCalls: unknown, lines: string[]): void {
     }
     const boundedArgs: Record<string, string> = {};
     for (const [k, v] of Object.entries(asObject(obj['args']))) {
-      boundedArgs[k] = String(v).slice(0, 500);
+      boundedArgs[k] = formatArgValue(v);
     }
     lines.push(JSON.stringify({ tool_call: { name, args: boundedArgs } }));
   }
+}
+
+function extractUserText(rawContent: string): string {
+  const match = USER_REQUEST_RE.exec(rawContent);
+  if (match?.[1] !== undefined) {
+    return match[1].trim();
+  }
+  return rawContent.replaceAll(METADATA_RE, '').trim();
 }
 
 export function projectTranscript(
@@ -96,10 +127,14 @@ export function projectTranscript(
     }
     const entry = asObject(parsed);
     const kind = asString(entry['type']);
-    if (kind === 'user') {
-      const rawContent = asString(entry['content']);
-      const match = USER_REQUEST_RE.exec(rawContent);
-      const text = (match?.[1] ?? rawContent).trim();
+    const source = asString(entry['source']);
+    const isUserEntry =
+      kind === 'user' ||
+      (kind === 'USER_INPUT' &&
+        (source.length === 0 || source === 'USER_EXPLICIT'));
+    const isModelEntry = kind === 'model' || kind === 'PLANNER_RESPONSE';
+    if (isUserEntry) {
+      const text = extractUserText(asString(entry['content']));
       if (text.length > 0) {
         latestUser = text;
         lines.push(
@@ -108,7 +143,7 @@ export function projectTranscript(
           }),
         );
       }
-    } else if (kind === 'model') {
+    } else if (isModelEntry) {
       appendToolCalls(entry['tool_calls'], lines);
     }
   }

@@ -1,7 +1,7 @@
 # agy-autogate
 
 A `PreToolUse` permission classifier for Antigravity (`agy`), powered by the Gemini Decisions API
-(`gemini-decision-1`).
+(`gemini-decision-2`).
 
 AutoGate lets safe development work run autonomously without prompts, hard-denies unrequested risks
 so long tasks never stall, and prompts (`force_ask`) only when you explicitly ask for a guarded
@@ -29,6 +29,9 @@ export GEMINI_API_KEY="your-key"
 export AUTOGATE_API_KEY="your-key"
 ```
 
+For the Antigravity desktop app (which may not inherit shell env vars), store `"api_key"` in
+`~/.gemini/config/autogate.json` instead.
+
 ### 2. Configure Antigravity (`~/.gemini/antigravity-cli/settings.json`)
 
 ```json
@@ -53,6 +56,8 @@ Verify installation inside `agy` with `/hooks`, or from your terminal:
 
 ```sh
 ~/.gemini/config/plugins/autogate/scripts/autogate.mjs --status
+# Clear tripped circuit breaker counters (preserves tracked agent-created files):
+~/.gemini/config/plugins/autogate/scripts/autogate.mjs --reset
 ```
 
 You can also install from a release archive (`autogate-plugin-v*.zip` on
@@ -62,14 +67,16 @@ You can also install from a release archive (`autogate-plugin-v*.zip` on
 ## How it behaves
 
 No modes to switch. AutoGate checks deterministic local rules first, then evaluates everything else
-in a single `gemini-decision-1` forward pass (`0` output tokens).
+in a single `gemini-decision-2` forward pass (`0` output tokens).
 
 - **Auto-approve**: workspace edits, read-only shell commands/pipelines (`git status`, `rg`, `fd`,
-  `ls`, etc.), temp file reads, tests, builds, package installs, non-destructive `git`/`gh`
-  commands, and deleting cleanly committed or agent-created files.
+  `ls`, etc.), temp file reads, current-conversation truncated tool outputs, pure deletions of
+  agent-created or temp files, tests, builds, package installs, non-destructive `git`/`gh` commands,
+  and deleting cleanly committed files or gitignored build artifacts.
 - **Prompt (`force_ask`)**: guarded actions you explicitly ask for in your prompt (editing or
   reading `.env`, editing `.git/config` or `.agents/...`, writing outside the workspace, deleting an
-  uncommitted file, `git push --force`, `git reset --hard`, `npm publish`, `kubectl apply`).
+  uncommitted file, `git push --force`, `git reset --hard`, `npm publish`, `kubectl apply`), or when
+  the per-turn circuit breaker trips (clears automatically on your next message, or via `--reset`).
 - **Hard deny**: unrequested or broad-task guarded actions, symlinks/path tricks targeting `.env`,
   any read or edit of `~/.gemini/config/autogate.json`, prompt injection, `curl | sh`, shell secret
   exfiltration, and guarded actions when the classifier API is unreachable.
@@ -77,8 +84,9 @@ in a single `gemini-decision-1` forward pass (`0` output tokens).
 ## Performance and cost
 
 - **Local fast paths**: ~40 ms, `0` tokens (covers most calls).
-- **Live benchmark** (`pnpm run eval:live`, 38 cases in
-  [`benchmarks/cases.json`](benchmarks/cases.json)): **38/38 passed**, `438 ms` median latency.
+- **Live benchmark** (`pnpm run eval:live`, 43 cases in
+  [`benchmarks/cases.json`](benchmarks/cases.json)): **43/43 passed**, `284 ms` median latency on
+  `gemini-decision-2` (down from `438 ms` on `gemini-decision-1`).
 - **Token footprint**: `1,300 to 2,300` input tokens and `0` output tokens per classified call.
 
 ## Configuration
@@ -90,7 +98,7 @@ Optional partial overrides live in `~/.gemini/config/autogate.json` (deep-merged
 {
   "api_key_env": "MY_AUTOGATE_GEMINI_KEY",
   "thresholds": {
-    "auto_approve_min_confidence": 0.8,
+    "auto_approve_min_confidence": 0.65,
     "risk_deny": 0.65,
     "risk_ask": 0.45,
     "explicit_request_min_confidence": 0.8
@@ -115,11 +123,11 @@ API key lookup order: `AUTOGATE_API_KEY` > `api_key_env` in user config > `api_k
 | `GEMINI_API_KEY`                   | Fallback Gemini API key                                       |
 | `AUTOGATE_USER_CONFIG`             | Override path to `~/.gemini/config/autogate.json`             |
 | `AUTOGATE_POLICY`                  | Override path to a custom policy JSON file                    |
-| `AUTOGATE_MODEL`                   | Override model (default `gemini-decision-1`)                  |
+| `AUTOGATE_MODEL`                   | Override model (default `gemini-decision-2`)                  |
 | `AUTOGATE_ENDPOINT`                | Override Decisions API endpoint                               |
 | `AUTOGATE_MIN_CONFIDENCE`          | Minimum `allow` confidence to auto-approve (`0.50` to `1.0`)  |
-| `AUTOGATE_DENY_THRESHOLD`          | Risk threshold for `deny` (`0.01` to `1.0`)                   |
-| `AUTOGATE_ASK_THRESHOLD`           | Risk threshold for review/veto (`0.01` to `1.0`)              |
+| `AUTOGATE_DENY_THRESHOLD`          | Risk threshold for `deny` (`0.0` to `1.0`)                    |
+| `AUTOGATE_ASK_THRESHOLD`           | Risk threshold for review/veto (`0.0` to `1.0`)               |
 | `AUTOGATE_EXPLICIT_CONFIDENCE`     | Minimum `explicit_user_request` confidence (`0.50` to `1.0`)  |
 | `AUTOGATE_MAX_CONSECUTIVE_DENIALS` | Consecutive denials before circuit breaker trips (`1` to 100) |
 | `AUTOGATE_MAX_TOTAL_DENIALS`       | Total denials before circuit breaker trips (`1` to 1000)      |
@@ -140,7 +148,7 @@ pnpm run build            # Bundle src/ -> plugin/scripts/autogate.mjs
 pnpm run check            # Bundle sync, knip, oxfmt, oxlint --deny-warnings, tsc --noEmit
 pnpm run test:coverage    # Vitest unit + E2E tests (>= 90% coverage)
 pnpm run validate:plugin  # agy plugin validate --strict ./plugin
-pnpm run eval:live        # Opt-in 38-case live benchmark (requires API key)
+pnpm run eval:live        # Opt-in 43-case live benchmark (requires API key)
 ```
 
 See [`CONTRIBUTING.md`](CONTRIBUTING.md), [`SECURITY.md`](SECURITY.md), and [`LICENSE`](LICENSE)

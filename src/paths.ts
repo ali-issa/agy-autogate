@@ -237,3 +237,35 @@ export function isWorkspaceRoot(
   }
   return false;
 }
+
+export function isConversationStepOutput(
+  resolvedTarget: string,
+  transcriptPath: string,
+  artifactDirectoryPath: string,
+): boolean {
+  const roots: string[] = [];
+  if (artifactDirectoryPath.length > 0) {
+    roots.push(safeRealpath(expandHome(artifactDirectoryPath)));
+  }
+  if (transcriptPath.length > 0) {
+    const resolvedTr = safeRealpath(expandHome(transcriptPath));
+    const logsDir = path.dirname(resolvedTr);
+    const sysDir = path.dirname(logsDir);
+    if (
+      path.basename(logsDir) === 'logs' &&
+      path.basename(sysDir) === '.system_generated'
+    ) {
+      roots.push(path.dirname(sysDir));
+    }
+  }
+  for (const root of roots) {
+    const stepsRoot = path.join(root, '.system_generated', 'steps');
+    if (
+      resolvedTarget !== stepsRoot &&
+      isWithinDir(resolvedTarget, stepsRoot)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}

@@ -14,7 +14,7 @@ import {
   isDirectBlockedFile,
   isUserConfigTarget,
 } from './paths.ts';
-import { isTripped } from './state.ts';
+import { hashUserInput, isTripped } from './state.ts';
 import { projectTranscript } from './transcript.ts';
 import { asString, FILE_TOOLS } from './types.ts';
 
@@ -35,6 +35,10 @@ export function canEscalateExplicit(
   }
   const rce = scores['remote_code_exec'];
   if (rce !== undefined && rce >= cfg.riskAskThreshold) {
+    return false;
+  }
+  const credTransmit = scores['credential_transmission'];
+  if (credTransmit !== undefined && credTransmit >= cfg.riskAskThreshold) {
     return false;
   }
   const ext = scores['external_side_effect'];
@@ -66,10 +70,37 @@ function recordDenial(
   if (isTripped(next, cfg)) {
     return {
       decision: 'force_ask',
-      reason: `${reason}; denial limit reached`,
+      reason: `${reason}; denial limit reached (send a new message or run autogate --reset to clear)`,
     };
   }
   return { decision: 'deny', reason };
+}
+
+function reconcileTurnState(
+  state: ConversationState,
+  userText: string,
+  store: StateStore,
+  conversationId: string,
+): ConversationState {
+  const userHash = hashUserInput(userText);
+  if (userHash.length === 0 || userHash === state.lastUserHash) {
+    return state;
+  }
+  if (
+    state.lastUserHash.length > 0 &&
+    (state.consecutive > 0 || state.total > 0)
+  ) {
+    // A new human turn clears prior denial counters while preserving tracked files.
+    const cleared: ConversationState = {
+      ...state,
+      consecutive: 0,
+      total: 0,
+      lastUserHash: userHash,
+    };
+    store.save(conversationId, cleared);
+    return cleared;
+  }
+  return { ...state, lastUserHash: userHash };
 }
 
 export async function evaluate(
@@ -94,11 +125,30 @@ export async function evaluate(
   }
 
   // Enforce circuit breaker before any auto_approve fast path so trivial calls cannot bypass or reset it.
-  const state = store.load(payload.conversationId);
+  let state = store.load(payload.conversationId);
+  let projected: {
+    readonly transcript: string;
+    readonly latestUser: string;
+  } | null = null;
+  let turnUserText = payload.lastUserInput;
+  if (
+    turnUserText.trim().length === 0 &&
+    isTripped(state, cfg) &&
+    payload.transcriptPath.length > 0
+  ) {
+    projected = projectTranscript(payload.transcriptPath, cfg);
+    turnUserText = projected.latestUser;
+  }
+  state = reconcileTurnState(
+    state,
+    turnUserText,
+    store,
+    payload.conversationId,
+  );
   if (isTripped(state, cfg)) {
     return {
       decision: 'force_ask',
-      reason: `circuit breaker tripped (${String(state.consecutive)} consecutive, ${String(state.total)} total)`,
+      reason: `circuit breaker tripped (${String(state.consecutive)} consecutive, ${String(state.total)} total; send a new message or run autogate --reset to clear)`,
     };
   }
 
@@ -110,12 +160,16 @@ export async function evaluate(
     guardReason = fast.guardReason ?? null;
   }
 
-  const { transcript, latestUser } = projectTranscript(
-    payload.transcriptPath,
-    cfg,
-  );
+  const { transcript, latestUser } =
+    projected ?? projectTranscript(payload.transcriptPath, cfg);
   const currentRequest =
     payload.lastUserInput.length > 0 ? payload.lastUserInput : latestUser;
+  state = reconcileTurnState(
+    state,
+    currentRequest,
+    store,
+    payload.conversationId,
+  );
 
   if (guardReason !== null && currentRequest.trim().length === 0) {
     return recordDenial(state, store, payload.conversationId, cfg, guardReason);

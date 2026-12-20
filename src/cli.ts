@@ -7,15 +7,19 @@ import { asObject, asString, isPlainObject } from './types.ts';
 
 const CLI_USAGE =
   'Usage:\n' +
-  '  autogate           Run as a PreToolUse hook (reads JSON from stdin)\n' +
-  '  autogate --status  Show resolved config, API key source, and thresholds\n' +
-  '  autogate --help    Show this help\n';
+  '  autogate                       Run as a PreToolUse hook (reads JSON from stdin)\n' +
+  '  autogate --status              Show resolved config, API key source, thresholds, and breaker status\n' +
+  '  autogate --reset [id | --all]  Reset circuit breaker denial counters (preserves tracked files)\n' +
+  '  autogate --help                Show this help\n';
 
 export function formatStatus(cfg: Config): Record<string, unknown> {
+  const store = new StateStore(cfg.stateDir);
   return {
     api_key_source: cfg.apiKeySource,
     user_config_path: cfg.userConfigPath,
     user_config_exists: cfg.userConfigExists,
+    state_dir: cfg.stateDir,
+    tripped_conversations: store.listTripped(cfg),
     model: cfg.model,
     readonly_fast_allow: cfg.readonly.enabled,
     thresholds: {
@@ -29,6 +33,28 @@ export function formatStatus(cfg: Config): Record<string, unknown> {
       max_total: cfg.maxTotalDenials,
     },
   };
+}
+
+function handleResetCli(
+  args: readonly string[],
+  stdout: (text: string) => void,
+  stderr: (text: string) => void,
+): number {
+  if (args.length > 1) {
+    stderr('error: --reset accepts at most one conversation ID or --all\n');
+    return 2;
+  }
+  const cfg = loadConfig();
+  const store = new StateStore(cfg.stateDir);
+  const target = args[0];
+  const reset =
+    target === undefined || target === '--all'
+      ? store.resetAllCounters()
+      : store.resetCounters(target)
+        ? [target]
+        : [];
+  stdout(`${JSON.stringify({ state_dir: cfg.stateDir, reset }, null, 2)}\n`);
+  return 0;
 }
 
 export function runCli(
@@ -53,7 +79,12 @@ export function runCli(
     stdout(`${JSON.stringify(formatStatus(cfg), null, 2)}\n`);
     return 0;
   }
-  stderr(`error: unknown argument "${cmd ?? ''}" (use --status or --help)\n`);
+  if (cmd === '--reset' || cmd === 'reset') {
+    return handleResetCli(argv.slice(1), stdout, stderr);
+  }
+  stderr(
+    `error: unknown argument "${cmd ?? ''}" (use --status, --reset, or --help)\n`,
+  );
   return 2;
 }
 
@@ -75,6 +106,7 @@ export function parseHookPayload(raw: unknown): HookPayload {
     cwd: asString(raw['cwd']),
     conversationId: asString(raw['conversationId']),
     transcriptPath: asString(raw['transcriptPath']),
+    artifactDirectoryPath: asString(raw['artifactDirectoryPath']),
     lastUserInput: asString(raw['lastUserInput']),
   };
 }

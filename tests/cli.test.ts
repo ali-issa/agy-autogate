@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { formatStatus, parseHookPayload, runCli, runMain } from '../src/cli.ts';
 import { loadConfig } from '../src/config.ts';
+import { StateStore } from '../src/state.ts';
 
 const SAVED_ENV = { ...process.env };
 
@@ -27,8 +28,18 @@ describe('cli', () => {
       process.env['AUTOGATE_API_KEY'] = 'super-secret-value';
 
       const cfg = loadConfig();
+      const store = new StateStore(cfg.stateDir);
+      store.save('conv-tripped', {
+        consecutive: 5,
+        total: 12,
+        lastUserHash: 'abc',
+        createdFiles: ['/repo/temp.ts'],
+        agentModifiedCleanFiles: ['/repo/clean.ts'],
+      });
+
       const status = formatStatus(cfg);
       expect(status['api_key_source']).toBe('autogate_env');
+      expect(status['tripped_conversations']).toEqual(['conv-tripped']);
       expect(JSON.stringify(status)).not.toContain('super-secret-value');
 
       let out = '';
@@ -45,6 +56,7 @@ describe('cli', () => {
         ),
       ).toBe(0);
       expect(out).toContain('autogate --status');
+      expect(out).toContain('autogate --reset');
 
       out = '';
       expect(
@@ -59,6 +71,76 @@ describe('cli', () => {
         ),
       ).toBe(0);
       expect(JSON.parse(out)['api_key_source']).toBe('autogate_env');
+
+      // --reset clears counters while preserving tracked files.
+      out = '';
+      expect(
+        runCli(
+          ['--reset', 'conv-tripped'],
+          (s) => {
+            out += s;
+          },
+          (s) => {
+            err += s;
+          },
+        ),
+      ).toBe(0);
+      expect(JSON.parse(out)['reset']).toEqual(['conv-tripped']);
+      const afterReset = store.load('conv-tripped');
+      expect(afterReset.consecutive).toBe(0);
+      expect(afterReset.total).toBe(0);
+      expect(afterReset.createdFiles).toEqual(['/repo/temp.ts']);
+      expect(afterReset.agentModifiedCleanFiles).toEqual(['/repo/clean.ts']);
+
+      // --reset missing id -> empty list; --reset --all clears tripped ones.
+      store.save('conv-a', {
+        consecutive: 2,
+        total: 2,
+        lastUserHash: 'h',
+        createdFiles: [],
+        agentModifiedCleanFiles: [],
+      });
+      out = '';
+      expect(
+        runCli(
+          ['--reset', 'does-not-exist'],
+          (s) => {
+            out += s;
+          },
+          (s) => {
+            err += s;
+          },
+        ),
+      ).toBe(0);
+      expect(JSON.parse(out)['reset']).toEqual([]);
+
+      out = '';
+      expect(
+        runCli(
+          ['--reset'],
+          (s) => {
+            out += s;
+          },
+          (s) => {
+            err += s;
+          },
+        ),
+      ).toBe(0);
+      expect(JSON.parse(out)['reset']).toEqual(['conv-a']);
+
+      err = '';
+      expect(
+        runCli(
+          ['--reset', 'a', 'b'],
+          (s) => {
+            out += s;
+          },
+          (s) => {
+            err += s;
+          },
+        ),
+      ).toBe(2);
+      expect(err).toContain('at most one');
 
       err = '';
       expect(
@@ -90,6 +172,7 @@ describe('cli', () => {
         cwd: '/repo',
         conversationId: '',
         transcriptPath: '',
+        artifactDirectoryPath: '',
         lastUserInput: '',
       });
 

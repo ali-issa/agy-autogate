@@ -9,6 +9,7 @@ import {
   hasSuspiciousPathSyntax,
   isAgentSkillPath,
   isBlockedFile,
+  isConversationStepOutput,
   isDirectBlockedFile,
   isProtectedEditPath,
   isTempChild,
@@ -154,6 +155,41 @@ describe('paths', () => {
       );
       expect(isAgentSkillPath(safeRealpath(skillDoc))).toBe(true);
       expect(isAgentSkillPath(safeRealpath(dir))).toBe(false);
+
+      const convRoot = path.join(dir, 'brain', 'conv-a');
+      const stepFile = path.join(
+        convRoot,
+        '.system_generated',
+        'steps',
+        '9',
+        'output.txt',
+      );
+      const trPath = path.join(
+        convRoot,
+        '.system_generated',
+        'logs',
+        'transcript.jsonl',
+      );
+      fs.mkdirSync(path.dirname(stepFile), { recursive: true });
+      fs.mkdirSync(path.dirname(trPath), { recursive: true });
+      fs.writeFileSync(stepFile, 'ok');
+      fs.writeFileSync(trPath, '');
+      expect(isConversationStepOutput(safeRealpath(stepFile), trPath, '')).toBe(
+        true,
+      );
+      expect(
+        isConversationStepOutput(safeRealpath(stepFile), '', convRoot),
+      ).toBe(true);
+      expect(isConversationStepOutput(safeRealpath(trPath), trPath, '')).toBe(
+        false,
+      );
+      expect(
+        isConversationStepOutput(
+          safeRealpath(stepFile),
+          '/tmp/other.jsonl',
+          '',
+        ),
+      ).toBe(false);
     });
   });
 });

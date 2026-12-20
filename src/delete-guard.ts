@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+import { isBuildArtifactPath } from './delete-fast-path.ts';
 import {
   expandHome,
   isTempChild,
@@ -103,6 +104,20 @@ export function recordWorkspaceWrite(
   }
 }
 
+function isGitIgnoredBuildArtifact(resolvedPath: string): boolean {
+  if (!isBuildArtifactPath(resolvedPath)) {
+    return false;
+  }
+  return (
+    runGit(gitWorkDir(resolvedPath), [
+      'check-ignore',
+      '-q',
+      '--',
+      resolvedPath,
+    ]) !== null
+  );
+}
+
 function isFileSafeToDelete(
   resolved: string,
   state: ConversationState,
@@ -113,9 +128,13 @@ function isFileSafeToDelete(
   if (isGitCleanTracked(resolved)) {
     return true;
   }
-  return (
-    state.agentModifiedCleanFiles.includes(resolved) && isGitTracked(resolved)
-  );
+  if (
+    state.agentModifiedCleanFiles.includes(resolved) &&
+    isGitTracked(resolved)
+  ) {
+    return true;
+  }
+  return isGitIgnoredBuildArtifact(resolved);
 }
 
 function isDirSafeToDelete(
