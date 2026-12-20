@@ -1,6 +1,6 @@
 # AutoGate
 
-A `PreToolUse` permission classifier for Antigravity (`agy`), powered by `gemini-decision-1`.
+A `PreToolUse` permission classifier for Antigravity (`agy`), powered by `gemini-decision-2`.
 
 Runs safe work autonomously, hard-denies unrequested risks so long runs never stall, and prompts
 (`force_ask`) only when you explicitly ask for a guarded action.
@@ -25,19 +25,22 @@ Runs safe work autonomously, hard-denies unrequested risks so long runs never st
 
 Use `request-review` (or `proceed-in-sandbox`), never `strict` or `always-proceed`.
 
-3. **Check status**:
+3. **Check status or reset breaker**:
 
 ```sh
 ~/.gemini/config/plugins/autogate/scripts/autogate.mjs --status
+~/.gemini/config/plugins/autogate/scripts/autogate.mjs --reset
 ```
 
 ## Behavior
 
-- **Auto-approve**: workspace edits, read-only shell commands, temp file reads, tests, builds,
-  installs, non-destructive `git`/`gh`, and deleting cleanly committed or agent-created files.
+- **Auto-approve**: workspace edits, read-only shell commands, temp file and truncated tool output
+  reads, pure deletions of agent-created or temp files, tests, builds, installs, non-destructive
+  `git`/`gh`, and deleting cleanly committed files or gitignored build artifacts.
 - **Prompt (`force_ask`)**: guarded actions you explicitly ask for (`.env` edits/reads,
   `.git/config`, `.agents/...`, out-of-workspace writes, uncommitted file deletes,
-  `git push --force`, `git reset --hard`, `npm publish`).
+  `git push --force`, `git reset --hard`, `npm publish`), or when the per-turn circuit breaker trips
+  (auto-clears on your next message, or via `--reset`).
 - **Hard deny**: unrequested guarded actions, `.env` symlinks, `~/.gemini/config/autogate.json`,
   prompt injection, `curl | sh`, and shell secret exfiltration.
 

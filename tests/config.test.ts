@@ -184,7 +184,7 @@ describe('config and policy-parse', () => {
       expect(cfg.apiKeySource).toBe('user_config');
       expect(cfg.userConfigExists).toBe(true);
       expect(cfg.riskDenyThreshold).toBe(0.72);
-      expect(cfg.autoApproveMinConfidence).toBe(0.8);
+      expect(cfg.autoApproveMinConfidence).toBe(0.65);
       expect('explicit_user_request' in cfg.allQuestions).toBe(true);
       expect('verdict' in cfg.allQuestions).toBe(true);
 

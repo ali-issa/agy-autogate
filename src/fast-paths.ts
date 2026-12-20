@@ -6,9 +6,11 @@ import type {
   HookResponse,
 } from './types.ts';
 
+import { isSafeAgentDeletion } from './delete-fast-path.ts';
 import { checkFileDeletions, recordWorkspaceWrite } from './delete-guard.ts';
 import {
   isAgentSkillPath,
+  isConversationStepOutput,
   isProtectedEditPath,
   isTempChild,
   isWithinDir,
@@ -46,7 +48,15 @@ function evaluateReadFastPath(
     return protectedPath ? {} : { response: { decision: 'allow' } };
   }
   const stateRoot = safeRealpath(cfg.stateDir);
-  if (!isWithinDir(resolved, stateRoot) && isTempChild(resolved)) {
+  if (
+    !isWithinDir(resolved, stateRoot) &&
+    (isTempChild(resolved) ||
+      isConversationStepOutput(
+        resolved,
+        payload.transcriptPath,
+        payload.artifactDirectoryPath,
+      ))
+  ) {
     return { response: { decision: 'auto_approve' } };
   }
   if (isAgentSkillPath(resolved)) {
@@ -101,7 +111,19 @@ export function evaluateFastPaths(
   if (payload.toolName === 'run_command') {
     const cmdline = asString(payload.toolArgs['CommandLine']);
     if (
-      isSafeReadonlyCommand(cmdline, cfg, payload.workspacePaths, payload.cwd)
+      isSafeReadonlyCommand(
+        cmdline,
+        cfg,
+        payload.workspacePaths,
+        payload.cwd,
+      ) ||
+      isSafeAgentDeletion(
+        cmdline,
+        state,
+        cfg,
+        payload.workspacePaths,
+        payload.cwd,
+      )
     ) {
       return { response: { decision: 'auto_approve' } };
     }

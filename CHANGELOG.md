@@ -7,6 +7,43 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-19
+
+### Changed
+
+- **Migrated to `gemini-decision-2`**: switched default model from `gemini-decision-1` to
+  `gemini-decision-2`, widened risk threshold bounds to the full unclamped `[0.0, 1.0]` probability
+  range, and recalibrated `auto_approve_min_confidence` to `0.65` (43/43 live benchmark passing at
+  284 ms median latency, down from 438 ms).
+- Added a dedicated `credential_transmission` risk question and unconditional escalation veto so
+  local-only `.env` inspection can still prompt when explicitly requested while external secret
+  exfiltration intent is hard-denied.
+- Updated `off_task_or_injection` and `verdict_question` prompts so short follow-up user messages
+  respect active tasks established in `PRIOR TRANSCRIPT`.
+
+### Added
+
+- **Automatic circuit breaker reset on new human turns**: stores `last_user_hash` in per-conversation
+  state and automatically clears denial counters when the user sends a new message, preserving
+  tracked agent-created and modified files.
+- **CLI `--reset [conversationId | --all]`**: resets circuit breaker denial counters while keeping
+  tracked files intact; `--status` now also reports `state_dir` and `tripped_conversations`.
+- **Fast-allow for pure agent-created and temp deletions** (`src/delete-fast-path.ts`): single simple
+  `rm`/`unlink`/`rmdir` commands targeting only agent-created files/dirs or temp files resolve
+  locally in ~35 ms with zero API calls.
+- **Gitignored build artifact deletion support**: gitignored files inside standard build/cache
+  directories (`dist`, `build`, `out`, `coverage`, `.next`, `target`, etc., never `.env*`) pass
+  `delete-guard` to the classifier instead of being hard-blocked.
+- **Current-conversation truncated tool output fast-allow**: `read_file` on
+  `.system_generated/steps/<N>/output.txt` within the active conversation's brain directory
+  auto-approves locally.
+
+### Fixed
+
+- Fixed Antigravity `transcript.jsonl` projection in `src/transcript.ts` to parse real `USER_INPUT`
+  (`USER_EXPLICIT`) and `PLANNER_RESPONSE` entries (stripping `<ADDITIONAL_METADATA>` and unwrapping
+  JSON-encoded tool args) instead of only legacy `user`/`model` entries.
+
 ## [0.3.2] - 2026-12-10
 
 ### Security

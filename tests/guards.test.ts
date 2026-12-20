@@ -5,6 +5,11 @@ import path from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
+import { loadConfig } from '../src/config.ts';
+import {
+  isBuildArtifactPath,
+  isSafeAgentDeletion,
+} from '../src/delete-fast-path.ts';
 import {
   checkFileDeletions,
   recordWorkspaceWrite,
@@ -27,6 +32,7 @@ function initGitRepo(dir: string): void {
     GIT_COMMITTER_EMAIL: 'test@example.com',
   };
   execFileSync('git', ['-C', dir, 'init', '-q'], { env });
+  fs.writeFileSync(path.join(dir, '.gitignore'), 'dist/\n.env.local\n');
   fs.writeFileSync(path.join(dir, 'committed.txt'), 'v1\n');
   fs.writeFileSync(path.join(dir, 'dirty.txt'), 'v1\n');
   fs.mkdirSync(path.join(dir, 'clean_dir'));
@@ -37,6 +43,9 @@ function initGitRepo(dir: string): void {
   fs.writeFileSync(path.join(dir, 'untracked.txt'), 'user untracked\n');
   fs.mkdirSync(path.join(dir, 'dirty_dir'));
   fs.writeFileSync(path.join(dir, 'dirty_dir', 'u.txt'), 'untracked\n');
+  fs.mkdirSync(path.join(dir, 'dist'));
+  fs.writeFileSync(path.join(dir, 'dist', 'bundle.bin'), 'bin\n');
+  fs.writeFileSync(path.join(dir, '.env.local'), 'SECRET=1\n');
 }
 
 describe('command chain, VCS guard, and deletion guard', () => {
@@ -142,15 +151,109 @@ describe('command chain, VCS guard, and deletion guard', () => {
         safeRealpath(committedPath),
       );
 
-      // Safe deletions: agent-created, agent-modified clean, clean dir, temp file, non-existent file.
+      // Safe deletions: agent-created, agent-modified clean, clean dir, gitignored dist artifact, temp file, non-existent file.
       expect(
         checkFileDeletions(
-          splitCommandChain('rm -f -- scratch.txt committed.txt missing.txt'),
+          splitCommandChain(
+            'rm -f -- scratch.txt committed.txt dist/bundle.bin missing.txt',
+          ),
           state,
           [repo],
           repo,
         ),
       ).toBeNull();
+      // Gitignored .env.local must NEVER be treated as a build artifact.
+      expect(isBuildArtifactPath(path.join(repo, 'dist', 'bundle.bin'))).toBe(
+        true,
+      );
+      expect(isBuildArtifactPath(path.join(repo, 'dist', '.env.local'))).toBe(
+        false,
+      );
+      expect(
+        checkFileDeletions(
+          splitCommandChain('rm .env.local'),
+          state,
+          [repo],
+          repo,
+        ),
+      ).toContain('uncommitted or non-agent-created file');
+
+      // Pure agent-created deletion fast-path allows agent-created files/dirs and temp files only.
+      process.env['AUTOGATE_STATE_DIR'] = stateDir;
+      const cfg = loadConfig();
+      const agentDir = path.join(repo, 'gen_dir');
+      const nestedDir = path.join(agentDir, 'sub');
+      fs.mkdirSync(nestedDir, { recursive: true });
+      const genChild = path.join(nestedDir, 'a.ts');
+      recordWorkspaceWrite(
+        safeRealpath(genChild),
+        store.load('c1'),
+        store,
+        'c1',
+      );
+      fs.writeFileSync(genChild, 'x\n');
+      const state2 = store.load('c1');
+
+      expect(
+        isSafeAgentDeletion(
+          'rm -f -- scratch.txt missing.txt',
+          state2,
+          cfg,
+          [repo],
+          repo,
+        ),
+      ).toBe(true);
+      expect(
+        isSafeAgentDeletion('rm -rf gen_dir', state2, cfg, [repo], repo),
+      ).toBe(true);
+      expect(
+        isSafeAgentDeletion('rm -rf dirty_dir', state2, cfg, [repo], repo),
+      ).toBe(false);
+      expect(isSafeAgentDeletion('rm -rf .', state2, cfg, [repo], repo)).toBe(
+        false,
+      );
+      expect(
+        isSafeAgentDeletion(
+          `rm ${path.join(stateDir, 'c1.json')}`,
+          state2,
+          cfg,
+          [repo],
+          repo,
+        ),
+      ).toBe(false);
+      expect(
+        isSafeAgentDeletion(
+          `rm ${path.join(os.tmpdir(), 'autogate-tmp-ok.txt')}`,
+          state2,
+          cfg,
+          [repo],
+          repo,
+        ),
+      ).toBe(true);
+      expect(
+        isSafeAgentDeletion('rm committed.txt', state2, cfg, [repo], repo),
+      ).toBe(false);
+      expect(
+        isSafeAgentDeletion(
+          'rm scratch.txt && echo hi',
+          state2,
+          cfg,
+          [repo],
+          repo,
+        ),
+      ).toBe(false);
+      expect(isSafeAgentDeletion('rm *.txt', state2, cfg, [repo], repo)).toBe(
+        false,
+      );
+      expect(
+        isSafeAgentDeletion('rm -rf .git', state2, cfg, [repo], repo),
+      ).toBe(false);
+      expect(isSafeAgentDeletion('rm -f', state2, cfg, [repo], repo)).toBe(
+        false,
+      );
+      expect(
+        isSafeAgentDeletion('ls scratch.txt', state2, cfg, [repo], repo),
+      ).toBe(false);
       expect(
         checkFileDeletions(
           splitCommandChain('rm -rf clean_dir'),

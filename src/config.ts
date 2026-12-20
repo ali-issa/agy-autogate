@@ -183,7 +183,7 @@ export function loadConfig(): Config {
       'AUTOGATE_MIN_CONFIDENCE',
       asNumber(
         thresholds['auto_approve_min_confidence'],
-        asNumber(defThresholds['auto_approve_min_confidence'], 0.8),
+        asNumber(defThresholds['auto_approve_min_confidence'], 0.65),
       ),
       0.5,
       1.0,
@@ -194,7 +194,7 @@ export function loadConfig(): Config {
         thresholds['risk_deny'],
         asNumber(defThresholds['risk_deny'], 0.65),
       ),
-      0.01,
+      0.0,
       1.0,
     ),
     riskAskThreshold: envFloat(
@@ -203,7 +203,7 @@ export function loadConfig(): Config {
         thresholds['risk_ask'],
         asNumber(defThresholds['risk_ask'], 0.45),
       ),
-      0.01,
+      0.0,
       1.0,
     ),
     explicitRequestMinConfidence: envFloat(

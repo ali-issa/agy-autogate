@@ -120,6 +120,7 @@ describe('built plugin bundle e2e', () => {
         answers: {
           destructive: { noul: 0.01 },
           secret_exfiltration: { noul: 0.01 },
+          credential_transmission: { noul: 0.0 },
           remote_code_exec: { noul: 0.01 },
           system_or_config_mod: { noul: 0.01 },
           external_side_effect: { noul: 0.01 },
@@ -187,6 +188,7 @@ describe('built plugin bundle e2e', () => {
       expect(testRes.code).toBe(0);
       expect(JSON.parse(testRes.stdout)).toEqual({ decision: 'auto_approve' });
       expect(mock.requests[0]?.apiKey).toBe('from-user-file');
+      expect(mock.requests[0]?.body['model']).toBe('gemini-decision-2');
       expect(
         'explicit_user_request' in
           asObject(mock.requests[0]?.body['questions']),
@@ -229,6 +231,11 @@ describe('built plugin bundle e2e', () => {
       const badRes = await runBundle('{bad-json', [], baseEnv);
       expect(badRes.code).toBe(0);
       expect(JSON.parse(badRes.stdout)['decision']).toBe('force_ask');
+
+      // --reset clears denial counters cleanly via the built bundle.
+      const resetRes = await runBundle(null, ['--reset'], baseEnv);
+      expect(resetRes.code).toBe(0);
+      expect(Array.isArray(JSON.parse(resetRes.stdout)['reset'])).toBe(true);
     } finally {
       await mock.close();
       fs.rmSync(tmp, { recursive: true, force: true });

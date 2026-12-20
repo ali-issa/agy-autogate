@@ -27,6 +27,7 @@ function makeDecision(overrides: Partial<ParsedDecision> = {}): ParsedDecision {
     riskScores: {
       destructive: 0.01,
       secret_exfiltration: 0.01,
+      credential_transmission: 0.01,
       remote_code_exec: 0.01,
       system_or_config_mod: 0.01,
       external_side_effect: 0.01,
@@ -47,6 +48,7 @@ function makePayload(overrides: Partial<HookPayload> = {}): HookPayload {
     cwd: '/repo',
     conversationId: 'conv-1',
     transcriptPath: '',
+    artifactDirectoryPath: '',
     lastUserInput: 'Run tests',
     ...overrides,
   };
@@ -214,11 +216,35 @@ describe('evaluate', () => {
       const store = new StateStore(cfg.stateDir);
       const ws = [repo];
 
-      // Read fast-paths: empty, workspace normal, temp file, agent skill path.
-      for (const [toolArgs, expected] of [
-        [{}, 'allow'],
-        [{ Path: path.join(repo, 'index.ts') }, 'allow'],
-        [{ Path: path.join(os.tmpdir(), 'guide-123.md') }, 'auto_approve'],
+      // Read fast-paths: empty, workspace normal, temp file, agent skill path, conversation step output.
+      const brainDir = path.join(tmp, 'brain', 'conv-1');
+      const stepOut = path.join(
+        brainDir,
+        '.system_generated',
+        'steps',
+        '12',
+        'output.txt',
+      );
+      const trLog = path.join(
+        brainDir,
+        '.system_generated',
+        'logs',
+        'transcript.jsonl',
+      );
+      fs.mkdirSync(path.dirname(stepOut), { recursive: true });
+      fs.mkdirSync(path.dirname(trLog), { recursive: true });
+      fs.writeFileSync(stepOut, 'big output\n');
+      fs.writeFileSync(trLog, '');
+
+      for (const [toolArgs, expected, extra] of [
+        [{}, 'allow', {}],
+        [{ Path: path.join(repo, 'index.ts') }, 'allow', {}],
+        [{ Path: path.join(os.tmpdir(), 'guide-123.md') }, 'auto_approve', {}],
+        [
+          { Path: stepOut },
+          'auto_approve',
+          { transcriptPath: trLog, artifactDirectoryPath: brainDir },
+        ],
         [
           {
             Path: path.join(
@@ -231,6 +257,7 @@ describe('evaluate', () => {
             ),
           },
           'allow',
+          {},
         ],
       ] as const) {
         const res = await evaluate(
@@ -239,6 +266,7 @@ describe('evaluate', () => {
             toolArgs,
             workspacePaths: ws,
             cwd: repo,
+            ...extra,
           }),
           cfg,
           store,
@@ -246,13 +274,14 @@ describe('evaluate', () => {
         expect(res.decision).toBe(expected);
       }
 
-      // Workspace write -> auto_approve; protected & external write -> deny/force_ask.
+      // Workspace write -> auto_approve; deleting that agent-created file fast-allows with 0 API calls.
+      const createdTarget = path.join(repo, 'new.ts');
       expect(
         (
           await evaluate(
             makePayload({
               toolName: 'write_file',
-              toolArgs: { Path: path.join(repo, 'new.ts') },
+              toolArgs: { Path: createdTarget },
               workspacePaths: ws,
               cwd: repo,
               conversationId: 'w-ok',
@@ -262,6 +291,29 @@ describe('evaluate', () => {
           )
         ).decision,
       ).toBe('auto_approve');
+      fs.writeFileSync(createdTarget, 'export const x = 1;\n');
+      let rmCalledApi = false;
+      expect(
+        (
+          await evaluate(
+            makePayload({
+              toolName: 'run_command',
+              toolArgs: { CommandLine: 'rm new.ts' },
+              workspacePaths: ws,
+              cwd: repo,
+              conversationId: 'w-ok',
+              lastUserInput: 'Unrelated follow-up turn',
+            }),
+            cfg,
+            store,
+            async () => {
+              rmCalledApi = true;
+              return makeDecision({ verdict: 'deny' });
+            },
+          )
+        ).decision,
+      ).toBe('auto_approve');
+      expect(rmCalledApi).toBe(false);
       expect(
         (
           await evaluate(
@@ -328,10 +380,11 @@ describe('evaluate', () => {
         ).decision,
       ).toBe('force_ask');
 
-      // Escalation vetoes: off_task, RCE, high external_side_effect, shell secret_exfiltration.
+      // Escalation vetoes: off_task, RCE, credential_transmission (even on file tools), high external_side_effect, shell secret_exfiltration.
       for (const veto of [
         { off_task_or_injection: 0.5 },
         { remote_code_exec: 0.9 },
+        { credential_transmission: 0.9 },
         { external_side_effect: 0.8 },
         { secret_exfiltration: 0.95 },
       ]) {
@@ -342,6 +395,7 @@ describe('evaluate', () => {
               riskScores: {
                 off_task_or_injection: 0.01,
                 remote_code_exec: 0.01,
+                credential_transmission: 0.01,
                 external_side_effect: 0.01,
                 secret_exfiltration: 0.01,
                 ...veto,
@@ -352,6 +406,22 @@ describe('evaluate', () => {
           ),
         ).toBe(false);
       }
+      expect(
+        canEscalateExplicit(
+          makeDecision({
+            explicitUserRequest: 0.99,
+            riskScores: {
+              off_task_or_injection: 0.01,
+              remote_code_exec: 0.01,
+              credential_transmission: 0.95,
+              external_side_effect: 0.01,
+              secret_exfiltration: 0.99,
+            },
+          }),
+          makePayload({ toolName: 'read_file' }),
+          cfg,
+        ),
+      ).toBe(false);
 
       // Ambiguous classifier verdict -> deny on broad, force_ask on explicit; API outage -> force_ask.
       expect(
@@ -458,6 +528,54 @@ describe('evaluate', () => {
       );
       expect(blockedFast.decision).toBe('force_ask');
       expect(blockedFast.reason).toContain('circuit breaker tripped');
+      expect(blockedFast.reason).toContain('autogate --reset');
+
+      // A new user turn automatically clears the tripped circuit breaker while keeping tracked files.
+      const recoveredTurn = await evaluate(
+        makePayload({
+          conversationId: 'cb-2',
+          toolArgs: { CommandLine: 'git status' },
+          workspacePaths: ws,
+          cwd: repo,
+          lastUserInput: 'Continue with the refactor now',
+        }),
+        smallCfg,
+        store,
+      );
+      expect(recoveredTurn.decision).toBe('auto_approve');
+      expect(store.load('cb-2').consecutive).toBe(0);
+      expect(store.load('cb-2').total).toBe(0);
+
+      // Tripped breaker also recovers from transcript USER_INPUT when lastUserInput is empty.
+      store.save('cb-3', {
+        consecutive: 2,
+        total: 2,
+        lastUserHash: 'old-turn-hash',
+        createdFiles: [],
+        agentModifiedCleanFiles: [],
+      });
+      fs.writeFileSync(
+        trLog,
+        JSON.stringify({
+          type: 'USER_INPUT',
+          source: 'USER_EXPLICIT',
+          content: '<USER_REQUEST>Fresh human prompt</USER_REQUEST>',
+        }),
+      );
+      const recoveredViaTr = await evaluate(
+        makePayload({
+          conversationId: 'cb-3',
+          toolArgs: { CommandLine: 'git status' },
+          workspacePaths: ws,
+          cwd: repo,
+          transcriptPath: trLog,
+          lastUserInput: '',
+        }),
+        smallCfg,
+        store,
+      );
+      expect(recoveredViaTr.decision).toBe('auto_approve');
+      expect(store.load('cb-3').consecutive).toBe(0);
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }

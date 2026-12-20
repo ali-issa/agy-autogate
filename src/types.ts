@@ -72,6 +72,7 @@ export interface HookPayload {
   readonly cwd: string;
   readonly conversationId: string;
   readonly transcriptPath: string;
+  readonly artifactDirectoryPath: string;
   readonly lastUserInput: string;
 }
 
@@ -83,6 +84,7 @@ export interface HookResponse {
 export interface ConversationState {
   readonly consecutive: number;
   readonly total: number;
+  readonly lastUserHash: string;
   readonly createdFiles: readonly string[];
   readonly agentModifiedCleanFiles: readonly string[];
 }
